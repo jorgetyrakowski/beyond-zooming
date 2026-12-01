@@ -1,0 +1,72 @@
+"""Prompts. The DeepEyes ones are copied verbatim from third_party/DeepEyes/eval/eval_vstar.py
+(including the `"required":["bbox"]` typo) so that the baseline matches the released evaluation."""
+
+ZOOM_TOOL = ('{"type":"function","function":{"name":"image_zoom_in_tool","description":"Zoom in on a specific region of an image by cropping it based on a bounding box (bbox) and an optional object label.","parameters":{"type":"object","properties":{"bbox_2d":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"The bounding box of the region to zoom in, as [x1, y1, x2, y2], where (x1, y1) is the top-left corner and (x2, y2) is the bottom-right corner."},"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox"]}}}')
+
+_BBOX_PARAM = ('"bbox_2d":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"The bounding box of the region to restore, as [x1, y1, x2, y2], where (x1, y1) is the top-left corner and (x2, y2) is the bottom-right corner."}')
+
+# Generic restoration tool (points 2/3: the model only decides *when*).
+RESTORE_TOOL_GENERIC = ('{"type":"function","function":{"name":"image_restore_tool","description":"Restore a region of the image whose visual quality is too poor to answer the question (e.g. too small, low-resolution, blurry or noisy). It crops the region given by the bounding box and returns an enhanced version with recovered details. Use it when a zoomed-in region is still unclear.","parameters":{"type":"object","properties":{' + _BBOX_PARAM + ',"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox_2d"]}}}')
+
+DEGRADATION_TYPES = ["low_resolution", "blur", "noise", "low_light", "jpeg_artifacts"]
+
+# Typed restoration tool (point 5: the model also decides *which* restoration).
+RESTORE_TOOL_TYPED = ('{"type":"function","function":{"name":"image_restore_tool","description":"Restore a region of the image whose visual quality is too poor to answer the question. It crops the region given by the bounding box and removes the specified type of degradation, returning an enhanced version with recovered details. Use it when a zoomed-in region is still unclear.","parameters":{"type":"object","properties":{' + _BBOX_PARAM + ',"degradation":{"type":"string","enum":["low_resolution","blur","noise","low_light","jpeg_artifacts"],"description":"The type of degradation affecting the region: low_resolution (too few pixels, pixelated), blur (out of focus or motion blur), noise (grainy random speckles), low_light (too dark, underexposed), jpeg_artifacts (blocky compression artifacts)."},"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox_2d","degradation"]}}}')
+
+
+def system_prompt(tools):
+    return """You are a helpful assistant.
+
+# Tools
+You may call one or more functions to assist with the user query.
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+""" + "\n".join(tools) + """
+</tools>
+
+# How to call a tool
+Return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+
+**Example**:
+<tool_call>
+{"name": "image_zoom_in_tool", "arguments": {"bbox_2d": [10, 20, 100, 200], "label": "the apple on the desk"}}
+</tool_call>"""
+
+
+USER_PROMPT_V2 = "\nThink first, call **image_zoom_in_tool** if needed, then answer. Format strictly as:  <think>...</think>  <tool_call>...</tool_call> (if tools needed)  <answer>...</answer> "
+USER_PROMPT_RESTORE = "\nThink first, call **image_zoom_in_tool** or **image_restore_tool** if needed, then answer. Format strictly as:  <think>...</think>  <tool_call>...</tool_call> (if tools needed)  <answer>...</answer> "
+
+QUESTION_TMPL = "Question: {question}\nOptions: {options}\n"
+
+ABC = "ABCDEFGH"
+
+
+def format_options(options):
+    s = "\n"
+    for i, o in enumerate(options):
+        s += f"{ABC[i]}. {o}\n"
+    return s
+
+
+def build(mode):
+    """mode: 'zoom' (DeepEyes original), 'restore_generic', 'restore_typed', 'placebo'.
+    Returns (system, user_suffix, tool_response_suffix)."""
+    if mode == "zoom":
+        return system_prompt([ZOOM_TOOL]), USER_PROMPT_V2, USER_PROMPT_V2
+    if mode in ("restore_generic", "placebo"):
+        return system_prompt([ZOOM_TOOL, RESTORE_TOOL_GENERIC]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
+    if mode == "restore_typed":
+        return system_prompt([ZOOM_TOOL, RESTORE_TOOL_TYPED]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
+    raise ValueError(mode)
+
+
+# Probe for degradation identification (E5a).
+PROBE_OPTIONS = ["No visible degradation (clean image)", "Low resolution (pixelated, too few pixels)",
+                 "Blur (out of focus or motion blur)", "Noise (grainy random speckles)",
+                 "Low light (too dark, underexposed)", "JPEG compression artifacts (blocky)"]
+PROBE_LABELS = ["clean", "lowres", "blur", "noise", "lowlight", "jpeg"]
+PROBE_QUESTION = ("Which type of image quality degradation most affects this image? "
+                  "Answer with the option's letter from the given choices directly.")

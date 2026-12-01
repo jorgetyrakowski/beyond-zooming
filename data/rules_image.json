@@ -1,0 +1,7 @@
+{
+ "short_side_max": 400,
+ "noise_sigma_min": 10,
+ "luminance_max": 0.18,
+ "blockiness_min": 1.4,
+ "lap_var_max": 120
+}

@@ -1,0 +1,141 @@
+"""Run one experimental condition and append results to a resumable jsonl.
+
+Example:
+  python run.py --bench vstar --policy none --tag e0_keep --keep_order
+  python run.py --bench vstar --degradation lowres --severity 2 --policy forced --tool sr_esrgan --tag e2
+"""
+import argparse
+import asyncio
+import json
+import os
+import re
+import sys
+import time
+
+from openai import AsyncOpenAI
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from src import agent, data, prompts, rules, scoring  # noqa: E402
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+INFRA_ERRORS = ("APIConnectionError", "APITimeoutError", "InternalServerError", "ConnectError",
+                "RemoteProtocolError", "ServiceUnavailable")
+
+
+def cond_name(a):
+    deg = a.degradation if a.degradation in (None, "clean") or a.degradation.startswith("mixed") \
+        else f"{a.degradation}{a.severity}"
+    pol = a.policy
+    if a.policy in ("forced", "global"):
+        pol += f"-{a.tool}"
+    if a.policy in ("rule", "rule_global") and a.rules_path:
+        pol += "-" + os.path.splitext(os.path.basename(a.rules_path))[0]
+    if a.policy == "prompt_generic":
+        pol += f"-{a.restore_impl}"
+    if a.return_both:
+        pol += "-both"
+    if a.policy == "probe":
+        pol += f"-{a.probe_region}"
+    return f"{a.bench}__{deg}__{pol}"
+
+
+async def main(a):
+    client = AsyncOpenAI(api_key="EMPTY", base_url=a.api_url, timeout=1800)
+    model = a.model or (await client.models.list()).data[0].id
+    samples = data.load(a.bench, keep_order=a.keep_order, n=a.n)
+    out_dir = os.path.join(ROOT, "results", a.tag)
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, cond_name(a) + f"__{os.path.basename(model.rstrip('/'))}.jsonl")
+    done = set()
+    if os.path.exists(out_path):
+        done = {json.loads(l)["id"] for l in open(out_path)}
+    todo = [s for s in samples if s.id not in done]
+    print(f"[run] {out_path}: {len(done)} done, {len(todo)} to go", flush=True)
+    a.rules = rules.load_rules(a.rules_path)
+    sem = asyncio.Semaphore(a.concurrency)
+    fout = open(out_path, "a")
+    t0, n_done = time.time(), 0
+    infra_errors = []
+
+    async def one(s):
+        nonlocal n_done
+        async with sem:
+            wd = os.path.join(ROOT, "tmp", a.tag, re.sub(r"[^\w]", "_", cond_name(a) + "_" + s.id))
+            if a.policy == "probe":
+                try:
+                    txt, opts, labels = await agent.probe(client, model, s, a, wd, a.probe_region)
+                except Exception as e:
+                    if any(k in type(e).__name__ for k in INFRA_ERRORS):
+                        print(f"[run] infra error {e}", flush=True)
+                        infra_errors.append(str(e))
+                        if len(infra_errors) >= 5:
+                            os._exit(3)
+                        return
+                    raise
+                letter = scoring.extract_choice(txt, opts)
+                fam = "clean" if a.degradation in (None, "clean") else \
+                    agent.degrade.FAMILY[a.degradation.split("+")[0]]
+                rec = {"id": s.id, "pred": txt, "pred_letter": letter,
+                       "pred_family": labels[ord(letter) - 65] if letter else None,
+                       "true_family": fam}
+                rec["correct"] = rec["pred_family"] == fam
+            else:
+                log = await agent.Episode(client, model, s, a, wd).run()
+                if any(k in log["status"] for k in INFRA_ERRORS):
+                    # server problem, not a model failure: do not record (resume retries it)
+                    infra_errors.append(log["status"])
+                    print(f"[run] infra error on {s.id}: {log['status'][:200]}", flush=True)
+                    if len(infra_errors) >= 5:
+                        print("[run] too many infra errors, aborting", flush=True)
+                        os._exit(3)
+                    return
+                letter = scoring.extract_choice(log["pred"], s.options)
+                rec = {"id": s.id, "category": s.category, "answer": s.answer, "pred_letter": letter,
+                       "correct": letter == s.answer, **log}
+            rec["cond"] = cond_name(a)
+            fout.write(json.dumps(rec) + "\n")
+            fout.flush()
+            n_done += 1
+            if n_done % 20 == 0 or n_done == len(todo):
+                el = time.time() - t0
+                print(f"[run] {n_done}/{len(todo)}  {el / n_done:.2f}s/sample", flush=True)
+
+    await asyncio.gather(*[one(s) for s in todo])
+    fout.close()
+    recs = [json.loads(l) for l in open(out_path)]
+    acc, lo, hi = scoring.bootstrap_ci([r["correct"] for r in recs])
+    unparsed = sum(r["pred_letter"] is None for r in recs) / len(recs)
+    extra = ""
+    if a.policy != "probe":
+        nz = sum(sum(c.get("name") == "image_zoom_in_tool" for c in r["tool_calls"]) for r in recs) / len(recs)
+        nr = sum(sum(c.get("name") == "image_restore_tool" for c in r["tool_calls"]) for r in recs) / len(recs)
+        err = sum(r["status"] != "success" for r in recs)
+        extra = f" zoom/sample={nz:.2f} restore/sample={nr:.2f} errors={err}"
+    print(f"[result] {cond_name(a)} n={len(recs)} acc={acc * 100:.2f} [{lo * 100:.1f},{hi * 100:.1f}] "
+          f"unparsed={unparsed * 100:.1f}%{extra}", flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--bench", default="vstar")
+    p.add_argument("--n", type=int, default=None)
+    p.add_argument("--keep_order", action="store_true", help="original option order (V*: answer always A)")
+    p.add_argument("--degradation", default="clean")
+    p.add_argument("--severity", type=int, default=0)
+    p.add_argument("--policy", default="none",
+                   choices=["none", "forced", "oracle", "rule", "clean_crop", "global", "prompt_generic", "prompt_typed",
+                            "placebo", "probe", "rule_global"])
+    p.add_argument("--tool", default="identity")
+    p.add_argument("--restore_impl", default="oracle", help="implementation behind the generic restore tool")
+    p.add_argument("--return_both", action="store_true", help="return original + restored crop")
+    p.add_argument("--rules_path", default=None)
+    p.add_argument("--probe_region", default="full", choices=["full", "target"])
+    p.add_argument("--max_turns", type=int, default=10)
+    p.add_argument("--max_tokens", type=int, default=4096)
+    p.add_argument("--keep_images", action="store_true")
+    p.add_argument("--concurrency", type=int, default=8)
+    p.add_argument("--api_url", default="http://localhost:18900/v1")
+    p.add_argument("--model", default=None)
+    p.add_argument("--tag", default="debug")
+    a = p.parse_args()
+    asyncio.run(main(a))

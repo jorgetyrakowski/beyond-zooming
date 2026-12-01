@@ -1,0 +1,26 @@
+# data, caches, model weights, downloads (see scripts/download_data.sh, src/restorers.py)
+data/vstar_bench/
+data/hrbench/
+data/mmerw/
+data/cache/
+weights/
+# upstream code is cloned, not versioned (scripts/setup_third_party.sh)
+third_party/
+# run-time artefacts
+logs/
+tmp/
+queues/
+results/smoke/
+*.tmp.png
+# machine-specific settings
+.env.local
+# python / tooling
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+
+# visual grids of benchmark images (dataset licences: regenerate with explore/e0_check_restorers.py)
+results/check_restorers/*.jpg
