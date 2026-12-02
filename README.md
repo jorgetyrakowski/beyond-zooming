@@ -6,7 +6,7 @@ Covered experiment-plan points:
 1. Baseline under degradation.
 2. A restore tool that the model can call through the prompt.
 3. A rule-based restoration trigger.
-5. Several degradation types, and who identifies them (the professor's question).
+5. Several degradation types, and who identifies them (the point the professor was most interested in).
 
 Point 4 (RL fine-tuning) is out of scope.
 

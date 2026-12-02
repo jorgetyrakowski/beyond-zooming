@@ -117,7 +117,7 @@ Reproduction check (E0):
 2. Our original idea, restoring the zoomed region, has little room zero-shot: a perfect restorer adds about 1 point on V* and 2.5–4 points on OCR, and the real restorers reach none of it.
 3. What works is **restore-then-zoom**: cheap no-reference rules detect the degradation, the matched restorer cleans the whole image, and DeepEyes zooms as usual. This gives +4.9 on mixed degradations (oracle level), up to +21 on a single degradation, and costs nothing on clean images.
 4. For low resolution the "restorer" should be faithful, not generative: whole-image bicubic upsampling matches Real-ESRGAN on V* and beats it by 9 points on OCR text, where GAN super-resolution gives nothing.
-5. On the professor's question: the LVLM cannot identify most degradations (only blur and low light). Rules identify them at 89–99%.
+5. On who identifies the degradation (the point the professor was most interested in): the LVLM cannot identify most degradations (only blur and low light). Rules identify them at 89–99%.
 6. Making the model itself decide (points 2 and 5) would need training (point 4, RL), so that the agent learns to trust restored evidence.
 
 ## Limitations
