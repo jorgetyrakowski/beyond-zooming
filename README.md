@@ -22,14 +22,14 @@ Point 4 (RL fine-tuning) is out of scope.
 ## Experiments
 | id | question | script | verdict |
 |---|---|---|---|
-| E0 | Do our restorers work? Can we reproduce DeepEyes? | `e0_check_restorers.py`, `e0_reproduce.sh` | ✅ V* 89.0 (paper 90.1), HR-4K 73.3 (75.1) |
+| E0 | Do our restorers work? Can we reproduce DeepEyes? | `e0_check_restorers.py`, `e0_reproduce.sh` | reproduced: V* 89.0 (paper 90.1), HR-4K 73.3 (75.1) |
 | E1 | How much does each degradation hurt? (point 1) | `e1_degradation_baseline.sh` | up to −47 points; one zoom per question regardless |
-| E2 | Restore the zoomed crop or the whole image? | `e2_crop_vs_global.sh`, `e2_grounding_iou.py` | ❌ crop / ✅ whole image |
-| E2b | Ceiling of crop restoration (perfect crop) | `e2b_clean_crop_ceiling.sh`, `e2b_analyze.py` | ❌ V* (+1) / ⚠️ OCR (+2.5 to +4) |
-| E3 | Rule-based trigger and degradation classifier (point 3) | `e3_calibrate_rules.py`, `e3_rules.sh` | ✅ image level (99%) / ⚠️ crop level |
-| E4 | Restore tool offered through the prompt (point 2) | `e4_prompt_tool.sh` | ❌ zero-shot |
-| E5a | Can DeepEyes name the degradation? (point 5) | `e5a_probe.sh` | ❌ only blur and low light |
-| E5c | Mixed degradations: who decides? (point 5) | `e5c_mixed.sh`, `e5c_analyze_mixed.py` | ✅ rules + whole image, +4.9 |
+| E2 | Restore the zoomed crop or the whole image? | `e2_crop_vs_global.sh`, `e2_grounding_iou.py` | crop: no gain; whole image: +2 to +21 |
+| E2b | Ceiling of crop restoration (perfect crop) | `e2b_clean_crop_ceiling.sh`, `e2b_analyze.py` | small: V* +1 (n.s.), OCR +2.5 to +4 |
+| E3 | Rule-based trigger and degradation classifier (point 3) | `e3_calibrate_rules.py`, `e3_rules.sh` | works on the whole image (99%), weaker on crops |
+| E4 | Restore tool offered through the prompt (point 2) | `e4_prompt_tool.sh` | does not work zero-shot |
+| E5a | Can DeepEyes name the degradation? (point 5) | `e5a_probe.sh` | only blur and low light |
+| E5c | Mixed degradations: who decides? (point 5) | `e5c_mixed.sh`, `e5c_analyze_mixed.py` | rules + whole image: +4.9 |
 
 Benchmarks: V* (191 questions), HR-Bench 4K (800), MME-RealWorld OCR (stratified 1000-question sample).
 

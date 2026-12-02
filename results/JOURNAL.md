@@ -1,6 +1,6 @@
 # Experiment journal: Beyond Zooming (DeepEyes + restoration of visual evidence)
 
-Each entry lists the script, the result files, the numbers, and a verdict (✅ worked / ❌ did not / ⚠️ partial or caveat).
+Each entry lists the script, the result files, the numbers, and a verdict.
 - All accuracies are on V* (191 questions) unless stated otherwise. V* uses shuffled options, our protocol.
 - Brackets are 95% bootstrap CIs.
 - A table of every condition is regenerated with `python analyze.py --write` into `results/summary.{json,md}`.
@@ -23,7 +23,7 @@ Each entry lists the script, the result files, the numbers, and a verdict (✅ w
 
 ---
 
-## E0: restorer sanity check ✅
+## E0: restorer sanity check
 - **Script:** `explore/e0_check_restorers.py`. **Results:** `results/check_restorers/psnr.tsv` (PSNR/SSIM on 6 V* target crops; the visual grids are regenerated locally and not versioned because of dataset licences).
 
 | degradation (restorer) | PSNR before → after (dB), severity 1 / 2 / 3 |
@@ -34,10 +34,10 @@ Each entry lists the script, the result files, the numbers, and a verdict (✅ w
 | low light, sev 1 (Zero-DCE++) | 9.0→20.4 |
 | low light, sev 3 | classical gamma 16.3 beats Zero-DCE++ 11.2 |
 
-- ⚠️ Gaussian blur barely improves (+0.3–0.9 dB): Restormer-defocus is trained on real defocus.
+- Caveat: Gaussian blur barely improves (+0.3–0.9 dB): Restormer-defocus is trained on real defocus.
 - SR models score below bicubic on PSNR, as expected for GAN SR. They give sharper edges but also hallucinate detail.
 
-## E0: reproduction of DeepEyes ✅
+## E0: reproduction of DeepEyes
 - **Script:** `explore/e0_reproduce.sh`. **Results:** `results/e0_keep/`, `results/e0/`.
 
 | benchmark | protocol | ours | paper |
@@ -54,7 +54,7 @@ Each entry lists the script, the result files, the numbers, and a verdict (✅ w
   - Tool calls are parsed with `eval()`.
 - Behaviour: 1.00 zoom calls per question on V* (1.03 on HR-4K). Zoom crops are tiny, 30–130 px per side.
 
-## E1: DeepEyes under whole-image degradation (point 1) ✅
+## E1: DeepEyes under whole-image degradation (point 1)
 - **Script:** `explore/e1_degradation_baseline.sh`. **Results:** `results/e1/vstar__<deg><sev>__none__deepeyes.jsonl`.
 - Clean 86.91; chance ≈ 34.9.
 
@@ -91,7 +91,7 @@ HR-Bench 4K (800 questions; clean 73.25):
 
 - The images are 4K, so ×2 (to about 2K) costs almost nothing. The drop starts at ×4, which is still above the native resolution of most V* images.
 
-## E2: does restoring the zoomed crop help? ❌ (crop) / ✅ (whole image)
+## E2: does restoring the zoomed crop help? (crop: no; whole image: yes)
 - **Script:** `explore/e2_crop_vs_global.sh`. **Results:** `results/e2/`. **Grounding:** `python explore/e2_grounding_iou.py results/e1 results/e2`.
 - Policies:
   - `forced` / `oracle`: every zoom crop goes through a restorer (generalist or matched).
@@ -137,11 +137,11 @@ Oracle tools by family:
 | lowres ×2: none → global bicubic | 0.298 → **0.421** | 71.2 → **78.5%** | | |
 
 **Verdict.**
-- ❌ Restoring only the zoomed crop is never significantly better than doing nothing: −1.6 to +3 points across all 6 degradations and 3 low-res levels.
+- Restoring only the zoomed crop is never significantly better than doing nothing: −1.6 to +3 points across all 6 degradations and 3 low-res levels.
 - The zoom box is chosen on the degraded image, so a mislocated crop stays mislocated. When the box does hit the target, DeepEyes already answers well (82–86%).
-- ✅ Restoring the whole image before the episode gains +2 (gauss) to +21 (motion) points, and it does so by repairing grounding.
+- Restoring the whole image before the episode gains +2 (gauss) to +21 (motion) points, and it does so by repairing grounding.
 - Restoration helps where it changes *where the agent looks*, not *how the zoomed pixels look*.
-- ⚠️ For low resolution, plain bicubic upsampling of the whole image works as well as SR. The gain comes from giving the vision encoder more tokens of the global view, not from new detail.
+- For low resolution, plain bicubic upsampling of the whole image works as well as SR. The gain comes from giving the vision encoder more tokens of the global view, not from new detail.
 
 **MME-RealWorld OCR, low resolution** (n=1000; clean 88.7):
 
@@ -153,12 +153,12 @@ Oracle tools by family:
 | global Real-ESRGAN | 67.0 (+85/−93, p=0.60) | 55.3 |
 | **global bicubic** (control) | **75.9** (+135/−54, p<1e-8) | **62.8** (+141/−84, p<0.001) |
 
-- ❌ Whole-image Real-ESRGAN does not help on OCR, unlike on V* (+15). The visual tokens go back to the clean level (458 → 5987 per episode vs 5960 for clean), and 178 answers flip, but the net effect is zero. Phone/address gets worse (58.5 → 55.0).
-- ✅ **The bicubic control does help:** plain bicubic upsampling of the whole image gives +8.1 at ×4 and +5.7 at ×8. Against global Real-ESRGAN it wins +133/−44 (×4) and +133/−58 (×8), both p<1e-7. It wins in all 5 subtasks (×4: +7 to +9 points each).
+- Whole-image Real-ESRGAN does not help on OCR, unlike on V* (+15). The visual tokens go back to the clean level (458 → 5987 per episode vs 5960 for clean), and 178 answers flip, but the net effect is zero. Phone/address gets worse (58.5 → 55.0).
+- **The bicubic control does help:** plain bicubic upsampling of the whole image gives +8.1 at ×4 and +5.7 at ×8. Against global Real-ESRGAN it wins +133/−44 (×4) and +133/−58 (×8), both p<1e-7. It wins in all 5 subtasks (×4: +7 to +9 points each).
 - So the useful part of "restoration" for low-resolution text is the extra visual tokens of the global view. GAN super-resolution adds the tokens but cancels the gain, consistent with it inventing plausible but wrong text strokes. The crop-level variants of both stay flat (68.6 / 67.9), as on V*.
 - Same lesson as V* (where global bicubic ≈ global ESRGAN): for low resolution, restore-then-zoom should use a faithful upsampler, not a generative one.
 
-## E2b: ceiling of crop restoration, a perfect restorer (points 1–2) ❌ V* / ⚠️ OCR
+## E2b: ceiling of crop restoration, a perfect restorer (points 1–2) (V*: no headroom; OCR: small headroom)
 - **Script:** `explore/e2b_clean_crop_ceiling.sh`. **Results:** `results/e2b/`. **Analysis:** `python explore/e2b_analyze.py`.
 - New policy `clean_crop`: the episode runs on the degraded image, but every zoom crop is replaced by the same region of the **clean image at its original resolution**. No restorer can do better: for low resolution this is a perfect 4×/8× super-resolution.
 - Question: is crop-level restoration limited by the restorers, or by DeepEyes itself?
@@ -190,9 +190,9 @@ Oracle tools by family:
 - The headroom is still small: it recovers about 2.5 of the 21 points lost at ×4.
 - Real-ESRGAN on the crop captures none of it (67.9). On text, the limit is the restorer as well as the localization.
 
-Verdict: ❌ on V* (objects) / ⚠️ on OCR (text). On V*, region-level restoration, our original proposal, has almost no headroom with a zero-shot DeepEyes. The limit is not the restorers: a perfect restorer gains ≤1 point. The bottleneck is **localization on the degraded full image**, which only whole-image restoration fixes (E2: up to +21). For region-level restoration to pay off, the model would have to be trained to rely on the restored crop (point 4, RL). On OCR there is a small, real headroom (+2.5 to +4 with a perfect crop), but a generic GAN super-resolver does not reach it. Even there, whole-image bicubic upsampling (+8.1 at ×4, E2) beats the perfect crop (+2.5): fixing the global view is worth more than perfecting the crop.
+Verdict: no headroom on V* (objects), a small one on OCR (text). On V*, region-level restoration, our original proposal, has almost no headroom with a zero-shot DeepEyes. The limit is not the restorers: a perfect restorer gains ≤1 point. The bottleneck is **localization on the degraded full image**, which only whole-image restoration fixes (E2: up to +21). For region-level restoration to pay off, the model would have to be trained to rely on the restored crop (point 4, RL). On OCR there is a small, real headroom (+2.5 to +4 with a perfect crop), but a generic GAN super-resolver does not reach it. Even there, whole-image bicubic upsampling (+8.1 at ×4, E2) beats the perfect crop (+2.5): fixing the global view is worth more than perfecting the crop.
 
-## E5a: can DeepEyes identify the degradation? (point 5) ❌ for lowres / jpeg / noise
+## E5a: can DeepEyes identify the degradation? (point 5) (no for lowres / jpeg / noise)
 - **Script:** `explore/e5a_probe.sh`. **Results:** `results/e5a/`.
 - 6-way multiple choice, options shuffled per sample, severity 2.
 
@@ -209,7 +209,7 @@ Verdict: ❌ on V* (objects) / ⚠️ on OCR (text). On V*, region-level restora
 - DeepEyes sees blur and low light, but low resolution, JPEG and most noise look "clean" to it.
 - On small crops everything looks "blurry".
 
-## E3: rule-based trigger / degradation classifier (point 3) ✅ (image level) / ⚠️ (crop level)
+## E3: rule-based trigger / degradation classifier (point 3) (image level: works; crop level: partial)
 - **Script:** `explore/e3_calibrate_rules.py` (calibration), `explore/e3_rules.sh` (runs).
 - **Results:** `data/rules_image.json`, `data/rules_crop.json`; feature cache in `data/cache/rule_features_sev*.json`.
 - Features (`src/rules.py`): short side, Laplacian variance, noise σ (`skimage.estimate_sigma`), mean luminance, JPEG blockiness.
@@ -227,7 +227,7 @@ Verdict: ❌ on V* (objects) / ⚠️ on OCR (text). On V*, region-level restora
 | sev-2 fit tested at sev 3 | 89.1 | 99.1 |
 
 - **Point 5:** classical no-reference rules identify the degradation far better than the LVLM. Rules: 99% (image) / 87% (crop). DeepEyes probe (E5a): ~57% (image) / ~48% (crop).
-- ⚠️ The image-level lowres rule (short side < 400 px) works because V* images are ~2K, so it is dataset-specific. It also misses ×2.
+- Caveat: The image-level lowres rule (short side < 400 px) works because V* images are ~2K, so it is dataset-specific. It also misses ×2.
 
 Cost on clean V* (n=191; `none` = 86.9; results in `results/e3/vstar__clean__*`):
 
@@ -239,7 +239,7 @@ Cost on clean V* (n=191; `none` = 86.9; results in `results/e3/vstar__clean__*`)
 - All 5 flips under `rule_global` happen on images the rules left **unchanged**. They are vLLM batching nondeterminism (2.7%), not a cost of the rules. The image rules are practically free on clean images.
 - The crop rules fire on 23% of clean crops, mostly as "lowres" because zoom crops are small. This is another reason to classify at the image level.
 
-## E4: restore tool exposed through the prompt (point 2) ❌
+## E4: restore tool exposed through the prompt (point 2) (does not work zero-shot)
 - **Script:** `explore/e4_prompt_tool.sh`. **Results:** `results/e4/` (plus the mixed-set runs in `results/e5c/`).
 - `prompt_generic`: `image_restore_tool(bbox_2d)` is added to the system prompt, and the harness applies the restorer.
 - `prompt_typed`: the model must also name the degradation (`low_resolution|blur|noise|low_light|jpeg`), and the matching restorer runs.
@@ -268,9 +268,9 @@ Low resolution ×4 (V* lowres2, n=191; `none` = 56.5, whole-image Real-ESRGAN = 
 - When it has to name the problem, it says "low_resolution" on 5 of 18 calls.
 - Episodes where it calls the tool score lower than `none` on the same samples, in all three variants. The real restorer does no better than the placebo, which agrees with E2: crop restoration does not help.
 
-Verdict: ❌ Exposing restoration through the prompt does not work zero-shot. The model rarely asks for it, it cannot name the degradation (except blur), and the prompt change costs 1 point (clean) to 4 points (mixed). Point 2 would need training (point 4, out of scope); a rule-based trigger (E3) is the practical alternative.
+Verdict: exposing restoration through the prompt does not work zero-shot. The model rarely asks for it, it cannot name the degradation (except blur), and the prompt change costs 1 point (clean) to 4 points (mixed). Point 2 would need training (point 4, out of scope); a rule-based trigger (E3) is the practical alternative.
 
-## E5c: mixed set, who should decide the restoration? (point 5) ✅ rules + whole image
+## E5c: mixed set, who should decide the restoration? (point 5) (best: rules + whole image)
 - **Script:** `explore/e5c_mixed.sh`. **Results:** `results/e5c/`. **Analysis:** `python explore/e5c_analyze_mixed.py results/e5c [mixed,mixedB,mixedC]`.
 - Each sample gets its own degradation: clean or one of the 6 types (equiprobable, so ~14% clean), at severity 1–3, via md5 (`src/degrade.py:resolve`).
 - Draws: `mixed`, `mixedB`, `mixedC` are independent re-draws over the same 191 images.
@@ -324,4 +324,4 @@ Three draws pooled (`mixed`, `mixedB`, `mixedC`; n=573 questions). Per-family n:
 - The generalist restorer helps low resolution but destroys blur (53.8 vs 61.5); net zero.
 - The model-driven typed tool is the worst policy (−2.6, p=0.07). It calls the tool on 89% of blurred images but on only 6–27% of the others. It names blur for lowres, noise and jpeg too (its 86.5% "identified" figure is mostly the blur family).
 
-Verdict (first draw): ✅ The best policy is "rules decide, restore the whole image" (+3.1, the same as the oracle). Crop policies and model-decided policies are no better than doing nothing, and the generalist restorer hurts. ⚠️ Not significant at n=191 alone; see the pooled three-draw table above (significant at n=573).
+Verdict (first draw): the best policy is "rules decide, restore the whole image" (+3.1, the same as the oracle). Crop policies and model-decided policies are no better than doing nothing, and the generalist restorer hurts. Caveat: not significant at n=191 alone; see the pooled three-draw table above (significant at n=573).
