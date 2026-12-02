@@ -227,7 +227,7 @@ Verdict: no headroom on V* (objects), a small one on OCR (text). On V*, region-l
 | sev-2 fit tested at sev 3 | 89.1 | 99.1 |
 
 - **Point 5:** classical no-reference rules identify the degradation far better than the LVLM. Rules: 99% (image) / 87% (crop). DeepEyes probe (E5a): ~57% (image) / ~48% (crop).
-- Caveat: The image-level lowres rule (short side < 400 px) works because V* images are ~2K, so it is dataset-specific. It also misses ×2.
+- Caveat: the image-level lowres rule (short side < 400 px) works because V* images are ~2K, so it is dataset-specific. It also misses ×2.
 
 Cost on clean V* (n=191; `none` = 86.9; results in `results/e3/vstar__clean__*`):
 
