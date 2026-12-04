@@ -1,42 +1,154 @@
 # Beyond Zooming: restoring visual evidence for multimodal reasoning
 
-MAI final project, team 11. We study [DeepEyes](https://github.com/Visual-Agent/DeepEyes) (ICLR 2026), a Qwen2.5-VL-7B agent trained with RL to call an `image_zoom_in_tool`, on degraded images, and we ask whether restoring the zoomed region helps it.
+MAI final project, team 11. Progress page for the team.
+
+[DeepEyes](https://github.com/Visual-Agent/DeepEyes) (ICLR 2026) is Qwen2.5-VL-7B trained with RL to "think with images": it calls an `image_zoom_in_tool` to look closer at the region that answers the question. **Our proposal is to go beyond zooming.** When the image is degraded, zooming in cannot recover lost detail, so we restore the zoomed region (super-resolution, deblurring) before the model looks at it.
 
 **Main focus: text.** The proposal's core use case is helping the model read text that is hard to read because of poor image quality. We test it on the OCR subset of MME-RealWorld (1000 questions) under low resolution, motion blur and defocus blur.
 
-**Extension:** six degradation types on V* and HR-Bench 4K, and experiment-plan points 1 (baseline under degradation), 2 (restore tool through the prompt), 3 (rule-based trigger) and 5 (mixed degradations, and who identifies them; the point the professor was most interested in). Point 4 (RL fine-tuning) is out of scope.
+## TL;DR
+1. **Restoring the zoomed region helps on text only for motion blur.** Restormer on the zoom crop gives +5.7 points (59.5 → 65.2, p<1e-7). On low resolution (SwinIR, Real-ESRGAN) and on defocus blur it gives nothing significant.
+2. **The reason is where the model zooms.** Under degradation, only 55–60% of the zooms land on the text the model reads in the clean image. Even a perfect crop at the right place gives at most +6 to +12.
+3. **Restoring the whole image before the episode works much better:** +9.7 for low resolution and +20 for motion blur, with the same restorers. Once the whole image is restored, restoring the crop adds almost nothing.
 
-**Short report (start here):** [`results/REPORT.md`](results/REPORT.md). **Results and verdicts:** [`results/JOURNAL.md`](results/JOURNAL.md). Every E condition: [`results/summary.md`](results/summary.md). Figures: [`results/figures/`](results/figures/) (`python explore/make_figures.py` after `python analyze.py --write`).
+## Status
+
+| | status |
+|---|---|
+| Reproduce DeepEyes | done: V* 89.0 (paper 90.1), HR-Bench 4K 73.3 (paper 75.1) |
+| **Text, the main focus** (MME-RealWorld OCR) | done for low resolution, motion blur and defocus at one severity: oracles, three restorer families, crop vs whole image (O0–O4) |
+| Plan point 1: baseline under degradation | done: 6 degradation types × 3 severities, on V*, HR-Bench 4K and OCR |
+| Plan point 2: restore tool offered through the prompt | done, zero-shot: it does not work |
+| Plan point 3: rule-based trigger | done: 99% correct on whole images |
+| Plan point 5: mixed degradations, and who identifies them | done: rules plus whole-image restoration +4.9; the model cannot identify most degradations |
+| Plan point 4: RL fine-tuning | not done (out of scope for the compute we have) |
+| Text at a milder severity, closer to "hard to read" (O5) | not run |
+| Real low-quality text images instead of synthetic degradations | not done |
+
+## The pipeline and what we vary
+
+```mermaid
+flowchart LR
+    I["degraded image"] --> G{"restore the<br/>whole image?"}
+    G --> M["DeepEyes thinks"]
+    M --> Z["image_zoom_in_tool<br/>crops a region"]
+    Z --> C{"restore<br/>the crop?"}
+    C --> M
+    M --> A["answer"]
+    O1(["oracle: perfect crop<br/>(same region of the clean image)"]) -.-> C
+    O2(["oracle: right place<br/>(box chosen on the clean image)"]) -.-> Z
+```
+
+- **Crop restoration** is the proposal: each zoom crop is restored before it goes back to the model.
+- **Whole-image restoration** ("restore-then-zoom") is the comparison: restore once, then let DeepEyes zoom as usual.
+- **Two oracles** give the ceilings:
+  - a *perfect crop* replaces the crop with the same region of the clean image;
+  - the *right place* forces the first zoom to the box the model picks on the clean image. MME-RealWorld has no ground-truth boxes.
+
+## What the zoom crop looks like
+![Synthetic text illustration](results/figures/text_illustration.png)
+
+This is a made-up sign, not a benchmark image (dataset licences do not allow redistributing those). The whole image is degraded exactly as in the runs, then cropped where the zoom would land. Even on this example:
+- Restormer makes motion-blurred text readable again.
+- SwinIR sharpens low-resolution text but invents some digits ("33б", "7:00").
+- Nothing recovers defocused text.
+
+Script: `explore/make_text_illustration.py`.
+
+## Results on text (MME-RealWorld OCR, n=1000, accuracy %)
+
+| | low resolution ×4 | motion blur | defocus blur |
+|---|---|---|---|
+| no restoration | 67.8 | 59.5 | 63.1 |
+| crop, real restorer | 69.1 (SwinIR, n.s.) | **65.2** (Restormer, +5.7, p<1e-7) | 63.8 (Restormer, n.s.) |
+| crop, perfect (oracle) | 70.3 (+2.5) | 66.7 (+7.2) | 66.9 (+3.8) |
+| right place only (oracle) | 68.9 (n.s.) | 60.0 (n.s.) | 63.4 (n.s.) |
+| right place + perfect crop (oracle) | 74.2 (+6.4) | 71.8 (+12.3) | 72.4 (+9.3) |
+| **whole image, real restorer** | **77.5** (SwinIR, +9.7) | **78.0** (Restormer, +18.5); 79.5 (DPIR, +20.0) | 64.9 (DPIR, n.s.) |
+| clean image | 88.7 | 88.7 | 88.7 |
+
+Gains are against "no restoration" on the same 1000 questions (exact McNemar test). n.s. = not significant. vLLM itself flips about 2% of answers, so differences under 2 points need a test.
 
 ![OCR summary](results/figures/o_ocr_summary.png)
 
-## Main findings
-**Text (MME-RealWorld OCR):**
-- **Restoring the zoomed region helps only on motion-blurred text.** Restormer on the zoom crop gives +5.7 (59.5 → 65.2, p<1e-7), about 80% of what a perfect crop gives. On low resolution (SwinIR, Real-ESRGAN) and defocus it gives nothing significant.
-- **Its ceiling is bounded by localization.** Under degradation only 55–60% of the zooms land where the model looks on the clean image. A perfect crop gives +2.5 to +7.2; a perfect crop at the right place gives +6 to +12; the right place alone gives nothing.
-- **Restoring the whole image with the same restorer is much better:** +9.7 for low resolution ×4 (SwinIR) and +18.5 to +20.0 for motion blur (Restormer, DPIR). After that, restoring the crop adds nothing.
-- **Use a faithful restorer.** On the whole image SwinIR gives +9.7 and bicubic +8.1, while Real-ESRGAN gives −0.8 because it invents strokes. Strong defocus cannot be undone, even with the exact kernel.
+**What the table says:**
+- **Crop restoration with a real restorer works only on motion blur.** There, Restormer reaches about 80% of the perfect-crop ceiling. It is the only significant crop-restoration gain in the whole project.
+- **A perfect crop alone is a small ceiling** (+2.5 to +7.2), and so is the right place alone (about 0). Only both together give +6 to +12: each fix needs the other.
+- **The whole image restored with the same restorer beats every crop oracle.** It repairs the full view, and the model then zooms to the right place again (about 70% instead of 55–60%).
+- **The restorer must be faithful.**
+  - On the whole image, SwinIR gives +9.7 and plain bicubic +8.1, but Real-ESRGAN gives −0.8: GAN super-resolution invents wrong strokes.
+  - At ×8 even SwinIR falls below bicubic (59.6 vs 62.8).
+  - Strong defocus cannot be undone, not even with the exact blur kernel (DPIR).
+- **Restoring the crop on top of a restored whole image (O3)** adds 0 to +0.6 with a real restorer, and only +1.5 to +2.0 with a perfect crop.
 
-**Extension (V*, HR-Bench 4K, experiment plan):**
-- **Degradation breaks grounding, not just detail.** On V*, 61% of DeepEyes' errors under degradation come from the first zoom missing the target. Restoring only the crop changes accuracy by ±2 points, even with a perfect restorer about +1.
-- **Restore-then-zoom works.** Restoring the whole image recovers +2 to +21 points on V*. With no-reference rules choosing the restorer, mixed degradations go from 70.7 to 75.6 (p=0.003), as good as an oracle, at no cost on clean images.
-- **Who identifies the degradation?** DeepEyes cannot: low resolution, JPEG and noise look "clean" to it. Simple rules can (99% on whole images). A restore tool offered through the prompt is rarely called and costs accuracy, because the model is not trained for it.
+## Why: degradation moves the zoom (O0)
+On the clean image the model zooms to the text it needs and answers 88.7% right. On the degraded image the first zoom often goes elsewhere:
 
-## Experiments
-**Text (main focus, MME-RealWorld OCR, n=1000):**
+| | first zoom in the same place as on the clean image | accuracy if same place | accuracy if moved |
+|---|---|---|---|
+| low resolution ×4 | 54.5% | 72.2 | 62.7 |
+| low resolution ×8 | 41.7% | 61.3 | 54.5 |
+| motion blur | 60.0% | 64.8 | 51.5 |
+| defocus blur | 59.4% | 67.5 | 56.7 |
+| low resolution ×4, whole image restored (bicubic) | **71.5%** | 78.2 | 70.2 |
+
+The perfect-crop gain is almost entirely in the questions where the zoom is in the right place: at ×4, +4.7 there and 0.0 where it moved. A restored crop arrives after the model has already chosen where to look. A restored whole image fixes the choice itself.
+
+## Extension: other degradations, V*, and the experiment plan
+The same picture holds on objects (V*, 191 questions, ground-truth boxes) and on six degradation types.
+
+| finding | numbers |
+|---|---|
+| Degradation hurts (point 1) | V* clean 86.9 → low res ×4 56.5, motion 56.5, defocus 62.3, JPEG 73.8, low light 78.0, noise 78.5 |
+| Restoring the crop does not help on V* | −2 to +2 points; perfect crop pooled over 6 degradations +0.9 (n.s.) |
+| Why | 61% of errors under degradation come from the first zoom missing the target |
+| Restoring the whole image works | +15 (low res), +21 (motion), +5 (low light), +4 (JPEG), +3 (noise), +2 (defocus) |
+| Crop upsampling on clean images, the paper's setting | no gain on V* or HR-Bench 4K |
+| Can DeepEyes name the degradation? (point 5) | blur 100%, low light 90%, noise 13%, JPEG 0%, low resolution 0% |
+| No-reference rules (point 3) | whole image 99% correct; zoom crops 87%, but they also fire on 23% of clean crops |
+| Restore tool in the prompt (point 2) | rarely called (9–16% on low res), and the prompt change alone costs 1–4 points |
+| Mixed degradations, who decides (point 5) | rules + whole image 70.7 → **75.6** (p=0.003), equal to an oracle; the model deciding through the prompt 68.1; the same restorers on the crop 70.2 |
+
+<details><summary>Figures for the extension</summary>
+
+![E1 V*](results/figures/e1_severity_vstar.png)
+![E2](results/figures/e2_crop_vs_global.png)
+![E5c](results/figures/e5c_policies.png)
+![E1 OCR](results/figures/e1_severity_mmerw_ocr.png)
+![E1 HR4K](results/figures/e1_severity_hr4k.png)
+![E2 OCR](results/figures/e2_ocr_lowres.png)
+</details>
+
+## What this suggests (open for discussion)
+Our reading of the results so far, to discuss with the team:
+- **For text, restore-then-zoom looks like the practical design:** pick a faithful restorer with the no-reference rules, restore the whole image, then let the model zoom. On mixed degradations this reached oracle level at no cost on clean images.
+- **Crop restoration as proposed has a real but narrow window.** It works when the degradation is invertible (motion blur) and the zoom is already on the text. Making the model call a restorer itself (points 2 and 5) would likely need training (point 4), since zero-shot it does not use the tool well.
+- **Possible next steps:**
+  - a milder severity (O5), closer to text that is hard but not impossible to read;
+  - real low-quality text images instead of synthetic degradations;
+  - other models besides DeepEyes-7B.
+
+## Repository guide
+Reading order:
+1. this README;
+2. [`results/REPORT.md`](results/REPORT.md), the short report with every table;
+3. [`results/JOURNAL.md`](results/JOURNAL.md), every experiment with its script, result files and verdict;
+4. [`results/summary.md`](results/summary.md), every E condition with its 95% CI.
+
+**Text experiments (main focus, MME-RealWorld OCR, n=1000):**
 
 | id | question | script | verdict |
 |---|---|---|---|
 | E1, E2, E2b | baseline, low-resolution crop vs whole image, perfect crop (OCR part) | see the extension table | low res ×4 −21, blur −26 to −29; whole-image bicubic +8; perfect crop +2.5 |
 | O0 | Does the zoom drift under degradation? | `o0_ocr_zoom_drift.py` | yes: 55–60% of first zooms in the right place |
 | O1 | Perfect-crop ceiling under blur | `o1_ocr_ceiling_blur.sh` | +3.8 (defocus), +7.2 (motion) |
-| O2 | Faithful restorers (SwinIR, Restormer, DPIR) on the crop vs the whole image | `o2_ocr_restorers.sh` | crop: +5.7 on motion blur only; whole image: +10 (low res), +20 (motion), ~0 (defocus) |
+| O2 | Faithful restorers (SwinIR, Restormer, DPIR) on the crop vs the whole image | `o2_ocr_restorers.sh`, `o_check_restorers.py` | crop: +5.7 on motion blur only; whole image: +10 (low res), +20 (motion), ~0 (defocus) |
 | O3 | Crop restoration on top of a restored whole image | `o3_ocr_global_plus_crop.sh` | adds 0 to +0.6 (perfect crop: +1.5 to +2) |
 | O4 | Zoom forced to the right place | `o4_ocr_fixed_box.sh` | alone 0; with a perfect crop +6 to +12 |
 
 Analysis of every OCR condition: `python explore/o_analyze.py`.
 
-**Extension (V*, HR-Bench 4K, experiment plan):**
+**Extension experiments (V*, HR-Bench 4K, experiment plan):**
 
 | id | question | script | verdict |
 |---|---|---|---|
@@ -50,9 +162,10 @@ Analysis of every OCR condition: `python explore/o_analyze.py`.
 | E5a | Can DeepEyes name the degradation? (point 5) | `e5a_probe.sh` | only blur and low light |
 | E5c | Mixed degradations: who decides? (point 5) | `e5c_mixed.sh`, `e5c_analyze_mixed.py` | rules + whole image: +4.9 |
 
-Benchmarks: MME-RealWorld OCR (stratified 1000-question sample), V* (191 questions), HR-Bench 4K (800).
+Benchmarks: MME-RealWorld OCR (stratified 1000-question sample over its 5 subtasks), V* (191 questions), HR-Bench 4K (800). Answer options are shuffled per question; in the original V* files the correct answer is always "A".
 
-## Layout
+<details><summary>Layout</summary>
+
 ```
 src/            reusable package
   agent.py        DeepEyes multi-turn tool loop against a vLLM OpenAI server + restoration policies
@@ -64,14 +177,16 @@ src/            reusable package
   scoring.py      option extraction, bootstrap CI, exact McNemar
 run.py          one condition = one call: python run.py --bench vstar --degradation lowres --severity 2 --policy global --tool bicubic --tag e2
 analyze.py      tables over result files; --write regenerates results/summary.{json,md}
-explore/        one script per experiment (o0 ... o4 for text, e0 ... e5c) + its analysis scripts
+explore/        one script per experiment (o0 ... o4 for text, e0 ... e5c) + analysis and figure scripts
 scripts/        infrastructure: serve, queue runner, systemd launcher, GPU window, restoration precompute, data download
 results/        <tag>/<bench>__<degradation>__<policy>__<model>.jsonl (one record per question) + JOURNAL.md
 patches/        fixes to upstream code as .patch files (currently none, see patches/README.md)
 tests/          pytest unit tests
 ```
+</details>
 
-## Setup
+<details><summary>Setup</summary>
+
 ```bash
 conda create -n mai_deepeyes python=3.11 -y && conda activate mai_deepeyes
 pip install -r requirements.txt
@@ -81,8 +196,10 @@ bash scripts/setup_third_party.sh     # optional: upstream DeepEyes code, for re
 pytest -q tests
 ```
 Restoration weights download into `weights/` on first use (URLs in `src/restorers.py`).
+</details>
 
-## Running
+<details><summary>Running experiments</summary>
+
 The scripts assume one 24 GB GPU.
 ```bash
 bash scripts/serve.sh deepeyes 18900                         # vLLM server (keep running)
@@ -98,14 +215,16 @@ The queue runner retries failed runs and restarts the vLLM server if it dies. Li
 
 After the runs:
 ```bash
-python analyze.py --write              # results/summary.{json,md}: accuracy, 95% CI, zooms per question, ...
-python explore/make_figures.py         # results/figures/*.png
-python explore/e2b_analyze.py          # McNemar tests and grounding subsets (other explore/*_analyze*.py likewise)
+python analyze.py --write                    # results/summary.{json,md}: accuracy, 95% CI, zooms per question, ...
+python explore/make_figures.py               # results/figures/*.png
+python explore/make_text_illustration.py     # results/figures/text_illustration.png (synthetic, CPU)
+python explore/o_analyze.py                  # McNemar tests for every OCR condition (other explore/*_analyze*.py likewise)
 ```
 
 Each result file has one JSON record per question: the full multi-turn transcript, every tool call with its arguments and the restorer applied, the parsed answer, correctness, and visual-token counts. Runs are resumable: rerunning a condition only fills in missing questions.
+</details>
 
-Restoration policies (`--policy`):
+<details><summary>Restoration policies (<code>run.py --policy</code>)</summary>
 
 | policy | what happens |
 |---|---|
@@ -121,9 +240,19 @@ Restoration policies (`--policy`):
 | `probe` | asks the model which degradation the image has (E5a) |
 | `--crop_tool T\|clean` | (with any policy) also restore every zoom crop from the degraded image with T, or replace it by the clean crop (O3) |
 | `--box_from FILE` | (with any policy) the first zoom box is replaced by the first zoom box in FILE, e.g. the clean run (O4) |
+</details>
 
 ## Conventions
 - Everything written (code, comments, docs, commits, figures) is in English.
 - No absolute paths: scripts resolve the repo root themselves, and machine-specific paths go in `.env.local`.
 - Each experiment gets a script in `explore/`, result files in `results/<tag>/`, and an entry in `results/JOURNAL.md`.
 - Fixes to other people's code are stored as `.patch` files in `patches/`.
+
+## Acknowledgements and licences
+- The model, prompts and tool format come from [DeepEyes](https://github.com/Visual-Agent/DeepEyes) (`ChenShawn/DeepEyes-7B`).
+- Restoration models are loaded with [spandrel](https://github.com/chaiNNer-org/spandrel):
+  - [SwinIR](https://github.com/JingyunLiang/SwinIR), [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), [Restormer](https://github.com/swz30/Restormer);
+  - DPIR / DRUNet and SCUNet from [KAIR](https://github.com/cszn/KAIR), [FBCNN](https://github.com/jiaxi-jiang/FBCNN), [Zero-DCE++](https://github.com/Li-Chongyi/Zero-DCE_extension).
+  - The DPIR deblurring loop is adapted from KAIR (MIT).
+  - Weights are downloaded from the authors' releases and not redistributed here.
+- Benchmark images (V*, HR-Bench, MME-RealWorld) are downloaded by `scripts/download_data.sh` and not redistributed. The repository contains only our result records and figures.

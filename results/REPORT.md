@@ -38,6 +38,7 @@ Reproduction check (E0):
 ### A1. What degradation does to text (E1, O0)
 - Clean images: 88.7. Low resolution ×2 / ×4 / ×8: 80.2 / 67.8 / 57.1. Motion blur: 59.5. Defocus: 63.1. JPEG (83.3), noise (84.8) and low light (88.0) barely matter, so the text experiments use low resolution and blur.
 - The model makes exactly one zoom per question, whatever the image quality.
+- What a zoom crop looks like under each degradation, before and after restoration (a synthetic sign, not a benchmark image): [`figures/text_illustration.png`](figures/text_illustration.png).
 - **The zoom drifts.** On the clean image the model zooms to the text it needs and answers 88.7% right. With low resolution ×4 or blur, only 55–60% of the first zooms land in that same place (×8: 42%). When the zoom moved, accuracy is 9–13 points lower.
 
 <details><summary>E1 on MME-RealWorld OCR, all degradations</summary>
