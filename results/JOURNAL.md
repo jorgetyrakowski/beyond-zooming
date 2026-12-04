@@ -325,3 +325,159 @@ Three draws pooled (`mixed`, `mixedB`, `mixedC`; n=573 questions). Per-family n:
 - The model-driven typed tool is the worst policy (−2.6, p=0.07). It calls the tool on 89% of blurred images but on only 6–27% of the others. It names blur for lowres, noise and jpeg too (its 86.5% "identified" figure is mostly the blur family).
 
 Verdict (first draw): the best policy is "rules decide, restore the whole image" (+3.1, the same as the oracle). Crop policies and model-decided policies are no better than doing nothing, and the generalist restorer hurts. Caveat: not significant at n=191 alone; see the pooled three-draw table above (significant at n=573).
+
+## E2c: crop restoration on the original task (clean images, as in the paper) (no gain)
+- **Script:** `explore/e2c_clean_crops.sh`. **Results:** `results/e2c/`.
+- Question: DeepEyes does not upscale small zoom crops (only `MIN_PIXELS`), so does a ×4 upsample of every crop help even without degradation?
+
+| clean images | none | every crop ×4 bicubic | every crop ×4 Real-ESRGAN |
+|---|---|---|---|
+| V* (n=191) | 86.9 | 85.9 (+2/−4, p=0.69) | 86.4 (+2/−3, p=1.0) |
+| HR-Bench 4K (n=800) | 73.3 | 73.4 (+9/−8, p=1.0) | 74.1 (+12/−5, p=0.14; 4 episodes ended in a tool error) |
+
+Verdict: on clean images, giving the model more pixels of the zoomed region changes nothing. The changes are at the vLLM noise level.
+
+## OCR phase (MME-RealWorld OCR)
+The teammate who wrote the proposal clarified its focus: **text that is hard to read because of poor image quality**, on the MME-RealWorld OCR subset; other degradations and benchmarks were a later extension. This phase asks, on OCR only: does restoring the zoomed region help, under which conditions, and with which restorer? Plan: O0 (zoom drift), O1 (perfect-crop ceiling under blur), O2 (faithful restorers: SwinIR, DPIR), O3 (crop restoration on top of a restored whole image), O4 (zoom forced to the clean-image box). Analysis of every run: `python explore/o_analyze.py`.
+
+New restorers (`src/restorers.py`):
+- `sr_swinir`, `sr_swinir_x8`: SwinIR-M classical, trained on bicubic downsampling, which is exactly our `lowres`. A faithful SR model, unlike the GAN Real-ESRGAN.
+- `deblur_dpir`: DPIR, non-blind plug-and-play deblurring (DRUNet prior, 8 HQS iterations) given the **true** blur kernel (`degrade.kernel`). An oracle-kernel upper bound for deblurring; Restormer stays the realistic blind restorer.
+- Sanity check on 10 real OCR zoom crops (`python explore/o_check_restorers.py --n 10`), PSNR against the clean region:
+
+  | degradation | none / bicubic | Real-ESRGAN | SwinIR | Restormer (matched) | DPIR (true kernel) |
+  |---|---|---|---|---|---|
+  | lowres ×4 | 18.7 (bicubic) | 16.3 | 18.8 | – | – |
+  | motion blur 2 | 15.5 | – | – | **17.9** | 16.5 |
+  | defocus 2 | 16.3 | – | – | 16.7 (defocus model) | **18.1** |
+
+  Real-ESRGAN is 2.4 dB below plain bicubic on text crops (it invents detail), SwinIR is the most faithful. DPIR needs noise=7.65/255 (KAIR default): with 1/255 the mismatch at the borders of these small crops (median ~120×120 px, motion kernels up to 37 px) is amplified and it scored below no restoration. On larger regions (~750 px) DPIR gains +1.5 to +3.6 dB on motion blur, so on whole images it should be stronger than on crops.
+- Text-specific SR models (TSRN/TATT/TextDiff/PEAN) were not used: they are trained on single-word crops of 16×64 px (TextZoom), while our zoom crops contain whole signs and posters.
+
+### O0: does the zoom drift on OCR? (yes)
+- **Script:** `python explore/o0_ocr_zoom_drift.py` (analysis of existing runs).
+- MME-RealWorld has no GT boxes. The pseudo ground truth is the first zoom box of the clean run, where the model answers 88.7% right. "Same place" = the degraded run's first zoom covers ≥ 50% of that box.
+
+| condition | acc | IoU with clean box | same place | acc if same place | acc if moved |
+|---|---|---|---|---|---|
+| lowres ×2 | 80.2 | 0.40 | 75.6% | 83.1 | 71.3 |
+| lowres ×4 | 67.8 | 0.19 | 54.5% | 72.2 | 62.7 |
+| lowres ×8 | 57.1 | 0.09 | 41.7% | 61.3 | 54.5 |
+| motion blur 2 | 59.5 | 0.32 | 60.0% | 64.8 | 51.5 |
+| defocus 2 | 63.1 | 0.33 | 59.4% | 67.5 | 56.7 |
+| noise 2 / JPEG 2 / low light 2 | 84.8 / 83.3 / 88.0 | 0.51 / 0.60 / 0.62 | 71–80% | | |
+| lowres ×4, global bicubic | 75.9 | **0.51** | **71.5%** | 78.2 | 70.2 |
+| lowres ×4, global Real-ESRGAN | 67.0 | 0.47 | 66.8% | 70.5 | 59.9 |
+
+**Where the perfect-crop gains (E2b) come from:**
+
+| | zoom in the same place as clean | zoom moved |
+|---|---|---|
+| lowres ×4: none → perfect crop | 72.4 → **77.1** (n=537, +36/−11, p<0.001) | 62.4 → 62.4 (n=452, +14/−14) |
+| lowres ×8: none → perfect crop | 60.4 → **70.4** (n=402, +52/−12, p<0.001) | 55.0 → 54.6 (n=555) |
+
+- On text too, degradation moves the zoom: at ×4 only about half of the first zooms land where the model looked on the clean image.
+- A perfect crop helps clearly **when the zoom is in the right place** (+4.7 at ×4, +10 at ×8) and not at all when it moved. So on OCR crop restoration has real value, but only after localization is fixed.
+- Whole-image bicubic restores localization (54.5% → 71.5% same place). Whole-image Real-ESRGAN restores it almost as much (66.8%) but answers worse at the same places (70.5 vs 78.2): it moves the zoom back but makes the text less readable, which supports the hallucinated-strokes hypothesis.
+- This motivates O3 (crop restoration on top of a restored whole image) and O4 (zoom forced to the clean box).
+
+### O1: perfect-crop ceiling under blur
+- **Script:** `bash explore/o1_ocr_ceiling_blur.sh` (policy `clean_crop` on motion_blur2 and gauss_blur2; the model sees the blurred image, every zoom returns the clean crop). Analysis: `python explore/o_analyze.py`, `python explore/o0_ocr_zoom_drift.py`.
+
+| degradation | none (E1) | perfect crop | diff | +/− | p | clean image |
+|---|---|---|---|---|---|---|
+| motion blur 2 | 59.5 | **66.7** | +7.2 | +100/−28 | 1e-10 | 88.7 |
+| defocus 2 | 63.1 | **66.9** | +3.8 | +68/−30 | 2e-4 | 88.7 |
+| (lowres ×4, E2b) | 67.8 | 70.3 | +2.5 | +50/−25 | 0.005 | |
+| (lowres ×8, E2b) | 57.1 | 61.0 | +3.9 | +75/−36 | 3e-4 | |
+
+Split by whether the perfect-crop run's first zoom landed where the clean run zoomed:
+
+| | same place as clean | moved |
+|---|---|---|
+| motion blur 2 | 64.7 → **73.1** (n=603, +69/−18, p<1e-7) | 51.6 → 56.9 (n=397, +31/−10, p=0.001) |
+| defocus 2 | 67.7 → **73.3** (n=600, +53/−19, p<1e-4) | 56.1 → 57.1 (n=399, not significant) |
+
+- Blur leaves the most room for crop restoration of all the OCR degradations: a perfect crop recovers +7.2 on motion blur, the largest crop-only gain I have measured on any benchmark.
+- It is still far from the clean image (66.7 vs 88.7). About 22 points stay lost even with perfect pixels in the crop, because the zoom goes to a different place in 40% of the samples (same as without the perfect crop: the first zoom is decided on the blurred image) and because the blurred full view still misleads the answer.
+- As at low resolution, most of the gain is where the zoom is in the right place. Motion blur is the only case with a gain also when the zoom moved (+5.3), probably because the moved box still overlaps part of the text.
+- Verdict: on blurred text, region restoration has a real but bounded ceiling (+4 to +7). Whether a real restorer reaches part of it is O2; whether fixing localization unlocks more is O4.
+
+### O4: zoom forced to the clean-run box (localization fixed)
+- **Script:** `bash explore/o4_ocr_fixed_box.sh` (`--box_from results/e1/mmerw_ocr__clean__none__deepeyes.jsonl`: the model's first zoom box is replaced by the box the model chose on the clean image, mapped to the current input size; the model's own box is kept in `model_box`). Analysis: `python explore/o_analyze.py --vs clean_crop`.
+- Check: the override is applied on every sample with a clean-run zoom (IoU with the clean box 1.00 for blur, 0.95 for lowres ×4 because of rounding to the 4× smaller image). The model still makes a single zoom per sample.
+
+| degradation | none | right place, degraded crop | perfect crop, model's own place | **right place + perfect crop** | clean image |
+|---|---|---|---|---|---|
+| lowres ×4 | 67.8 | 68.9 (+1.1, p=0.14) | 70.3 (+2.5) | **74.2** (+6.4, +86/−22, p<1e-9) | 88.7 |
+| motion blur 2 | 59.5 | 60.0 (+0.5, p=0.63) | 66.7 (+7.2) | **71.8** (+12.3, +150/−27, p<1e-21) | 88.7 |
+| defocus 2 | 63.1 | 63.4 (+0.3, p=0.8) | 66.9 (+3.8) | **72.4** (+9.3, +123/−30, p<1e-13) | 88.7 |
+
+- Fixing localization alone does nothing (+0.3 to +1.1, not significant): the zoom is in the right place but the text in the crop is still unreadable.
+- Fixing the crop alone helps (+2.5 to +7.2), fixing both helps much more (+6.4 to +12.3). The effects are more than additive: each fix is useless without the other one. Perfect crop at the right place vs perfect crop at the model's place: +3.9 to +5.5, all p<1e-4.
+- Even with both fixed, 14–17 points stay lost against the clean image: the degraded full view still hurts the answer (the model reads the context, e.g. which sign or which line the question is about, from the full view).
+- Verdict: on OCR, restoring the zoomed region has a real ceiling of +6 to +12 points, but only if the zoom lands in the right place. With degraded images it does so in only 55–60% of the samples, so a crop restorer alone can reach at most about half of that ceiling (O1). This is the strongest support I have for the proposal's idea, and also its main limit.
+
+### Incident: SwinIR in fp16 produced all-black outputs (fixed, nothing reported was affected)
+- The first GPU window (2026-12-02/03) computed SwinIR with fp16 autocast, as the other SR models. SwinIR overflows in fp16: every output was NaN, and `clamp` keeps NaN, so all 990 crops and 2000 whole images were pure black. The CPU sanity check above ran in fp32, so it did not show this.
+- Caught when the first O2 run (crop SwinIR) had done 263 samples; that run and both SwinIR caches were deleted. Fix: `sr_swinir`/`sr_swinir_x8` run with `half=False`, and `restorers.to_pil` now raises on NaN/inf instead of writing black pixels. Restormer, DPIR and Real-ESRGAN outputs were scanned: no black outputs beyond regions that are dark in the original image.
+- The queue continues in `queues/ocr2.txt` (SwinIR recomputed, then O2, O3 and the HR4K E2c run).
+
+### O2 (part 1): faithful SR (SwinIR) on low-resolution text
+- **Script:** `bash explore/o2_ocr_restorers.sh` (first 3 runs; restorations precomputed on GPU in fp32). Analysis: `python explore/o_analyze.py --vs global-bicubic`, `python explore/o0_ocr_zoom_drift.py`.
+
+| lowres | none | crop bicubic | crop Real-ESRGAN | **crop SwinIR** | perfect crop | global bicubic | global Real-ESRGAN | **global SwinIR** |
+|---|---|---|---|---|---|---|---|---|
+| ×4 | 67.8 | 68.6 | 67.9 | **69.1** (+1.3, p=0.12) | 70.3 | 75.9 | 67.0 | **77.5** (+9.7, +142/−45, p<1e-12) |
+| ×8 | 57.1 | – | – | – | 61.0 | 62.8 | 55.3 | **59.6** (+2.5, p=0.11) |
+
+- Crop SwinIR ×4: +1.3, not significant, between crop bicubic (68.6) and the perfect crop (70.3). A faithful SR model does not make crop restoration work; the ceiling itself is small at the model's own zoom place (O1/O4).
+- Global SwinIR ×4 is the best result on low-resolution OCR so far: 77.5, +1.6 over global bicubic (+55/−39, p=0.12, not significant). Zoom localization recovers like with bicubic (71.7% same place as clean, vs 54.5% without restoration) and accuracy at the right place is higher (80.8 vs 78.2). Unlike Real-ESRGAN, a faithful SR model does not hurt text.
+- Global SwinIR ×8 is worse than global bicubic (59.6 vs 62.8, +73/−105, p=0.02): from 1/8 resolution the ×8 model has to invent most strokes, and when the zoom moved its accuracy drops to 48.5 (bicubic 54.4).
+- Crop cache: only 41% of first zooms hit the precomputed crop. The first box of this run equals the reference run's box in 409/989 samples; in the others vLLM moved it by a few pixels (on these small 4×-downscaled images). All 409 equal boxes hit, so the cache logic is right; misses were restored on the CPU, so results are unaffected, only slower.
+
+### O2 (part 2): Restormer on motion-blurred text (crop vs whole image)
+- Same script and analysis as part 1. Restormer = `deblur_motion` (blind, the realistic restorer).
+
+| motion blur 2 | acc | vs none (59.5) | vs perfect crop (66.7) | first zoom in the same place as clean | acc if same place |
+|---|---|---|---|---|---|
+| none | 59.5 | | | 60.0% | 64.8 |
+| **crop Restormer** | **65.2** | +5.7 (+84/−27, p<1e-7) | −1.5 (+46/−61, p=0.18) | 60.3% | 72.0 |
+| perfect crop (O1) | 66.7 | +7.2 | | 60.3% | 73.1 |
+| right place + perfect crop (O4) | 71.8 | +12.3 | | 100% | 71.8 |
+| **global Restormer** | **78.0** | **+18.5** (+234/−49, p<1e-29) | +11.3 (p<1e-12) | 68.3% | 82.0 |
+| clean image | 88.7 | | | | |
+
+- First clear positive result for crop restoration with a real restorer: on motion-blurred text, Restormer on the zoom crop gives +5.7 (p<1e-7), about 80% of the perfect-crop ceiling and not significantly different from it. On low resolution (Real-ESRGAN, SwinIR) crop restoration never was significant.
+- But restoring the whole image is much better: 78.0, +18.5. It beats even the oracle combination of right place + perfect crop (71.8, p<1e-4), because it also restores the full view the model reasons on and moves the zoom back to the right place (68.3% vs 60.0%).
+- Verdict so far for blur: crop restoration works and nearly reaches its ceiling, but the ceiling is low; whole-image restoration is the better use of the same restorer.
+- DPIR with the true kernel (oracle-kernel upper bound) gives the same picture: crop DPIR 64.3 (+4.8, +82/−34, p<1e-5; Restormer 65.2), global DPIR **79.5** (+20.0, +248/−48, p<1e-32), the best motion-blur result, but not significantly above global Restormer (+95/−80, p=0.29). So knowing the exact kernel adds little over a good blind restorer, and the crop-vs-whole-image gap (about 15 points) does not depend on the restorer.
+
+### O2 (part 3): defocus blur, nothing works
+| defocus 2 | acc | vs none (63.1) | first zoom in the same place as clean | acc if same place |
+|---|---|---|---|---|
+| none | 63.1 | | 59.4% | 67.5 |
+| crop Restormer (defocus model) | 63.8 | +0.7 (+29/−22, p=0.40) | 59.6% | 68.7 |
+| crop DPIR (true kernel) | 63.2 | +0.1 (+29/−28, p=1) | 58.8% | 68.5 |
+| perfect crop (O1) | 66.9 | +3.8 | 60.1% | 73.3 |
+| global Restormer | 64.1 | +1.0 (+83/−73, p=0.47) | 64.1% | 67.4 |
+| global DPIR (true kernel) | 64.9 | +1.8 (+91/−73, p=0.18) | 62.0% | 70.2 |
+| right place + perfect crop (O4) | 72.4 | +9.3 | 100% | 72.4 |
+
+- On defocus no restorer helps, neither on the crop nor on the whole image, not even DPIR with the exact kernel. Both crop restorers are significantly below the perfect crop (p<0.003).
+- Unlike motion blur (+18.5 to +20 on the whole image), the Gaussian kernel removes the high frequencies that carry thin strokes almost completely (its spectrum decays exponentially), and 8-bit quantization of the blurred image leaves nothing to recover them from. The PSNR gain of DPIR on crops (+1.8 dB) is not enough to make text readable again.
+- Same pattern as V* (E2: defocus +2 with whole-image restoration, the weakest of the six degradations).
+- Verdict: for text, restoration pays off when the degradation is invertible (motion blur, bicubic low resolution) and with a faithful restorer; for strong defocus the information is gone and the right place + perfect crop oracle (+9.3) is out of reach for any restorer.
+
+### O3: crop restoration on top of a restored whole image (adds little)
+- **Script:** `bash explore/o3_ocr_global_plus_crop.sh` (`--policy global` + `--crop_tool`: the whole image is restored first, then every zoom crop is also restored from the degraded image, or replaced by the clean crop). Analysis: `python explore/o_analyze.py --vs global-bicubic` / `--vs global-deblur_motion`.
+
+| | whole image only | + real restorer on the crop | + perfect crop (oracle) |
+|---|---|---|---|
+| lowres ×4 (whole image: bicubic) | 75.9 | 75.8 (+ SwinIR crop; +18/−19, p=1) | 77.4 (+37/−22, p=0.07) |
+| motion blur 2 (whole image: Restormer) | 78.0 | 78.6 (+ DPIR crop, true kernel; +20/−14, p=0.39) | **80.0** (+33/−13, p=0.005) |
+
+- Once the whole image is restored, the remaining headroom for crop restoration is small: +1.5 to +2.0 points even with a perfect crop, and the real restorers reach none of it (0 and +0.6, not significant).
+- Restoring the whole image already moves the zoom back to the right place (about 70% vs 55–60%), so the crop that the model receives is already a restored view of the right region; a second restoration on the crop has little left to fix.
+- Crop cache hit rate 39–50% (vLLM moves the first box by a few pixels); misses were restored on the CPU, results unaffected.
+- Verdict: region-level restoration does not add to whole-image restoration on text. The best pipeline stays restore-then-zoom.
