@@ -46,15 +46,36 @@ def gauss_blur(img, sigma, key=None):
     return Image.fromarray(cv2.GaussianBlur(a, (0, 0), sigmaX=s, sigmaY=s, borderType=cv2.BORDER_REFLECT))
 
 
-def motion_blur(img, length, key=None):
-    L = max(3, int(round(length * _scale(img))) | 1)
+def _motion_kernel(size, length, key):
+    L = max(3, int(round(length * min(size) / 1024.0)) | 1)
     angle = _rng(("motion", key)).uniform(0, 180)
     k = np.zeros((L, L), np.float32)
     k[L // 2, :] = 1.0
     M = cv2.getRotationMatrix2D((L / 2 - 0.5, L / 2 - 0.5), angle, 1.0)
     k = cv2.warpAffine(k, M, (L, L))
     k /= k.sum()
+    return k
+
+
+def motion_blur(img, length, key=None):
+    k = _motion_kernel(img.size, length, key)
     return Image.fromarray(cv2.filter2D(np.asarray(img), -1, k, borderType=cv2.BORDER_REFLECT))
+
+
+def _gauss_kernel(size, sigma):
+    s = sigma * min(size) / 1024.0
+    ks = int(round(s * 3 * 2 + 1)) | 1          # the kernel size cv2.GaussianBlur picks for 8-bit images
+    g = cv2.getGaussianKernel(ks, s).astype(np.float32)
+    return g @ g.T
+
+
+def kernel(degradation, severity, key, size):
+    """The exact blur PSF applied to an image of `size` (W, H), for non-blind deblurring (DPIR); None otherwise."""
+    if degradation == "motion_blur":
+        return _motion_kernel(size, LEVELS["motion_blur"][severity], key)
+    if degradation == "gauss_blur":
+        return _gauss_kernel(size, LEVELS["gauss_blur"][severity])
+    return None
 
 
 def noise(img, sigma, key=None):

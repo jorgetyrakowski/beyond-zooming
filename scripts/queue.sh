@@ -25,7 +25,7 @@ grep -vE '^\s*(#|$)' "$Q" | while read -r line; do
   for attempt in 1 2 3; do
     ensure_server || exit 1
     echo "[queue] $(date +%T) START $line (attempt $attempt)"
-    "$PY" run.py $line < /dev/null 2>&1 | grep -v -i warn
+    "$PY" run.py $line < /dev/null 2>&1 | grep --line-buffered -v -i warn
     rc=${PIPESTATUS[0]}
     echo "[queue] $(date +%T) END rc=$rc $line"
     [ $rc -eq 0 ] && break

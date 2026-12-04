@@ -25,6 +25,11 @@ URLS = {
     "gaussian_color_denoising_blind.pth": "https://github.com/swz30/Restormer/releases/download/v1.0/gaussian_color_denoising_blind.pth",
     "scunet_color_real_psnr.pth": "https://github.com/cszn/KAIR/releases/download/v1.0/scunet_color_real_psnr.pth",
     "fbcnn_color.pth": "https://github.com/jiaxi-jiang/FBCNN/releases/download/v1.0/fbcnn_color.pth",
+    # faithful SR trained on bicubic downsampling (= our `lowres` degradation)
+    "001_classicalSR_DF2K_s64w8_SwinIR-M_x4.pth": "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DF2K_s64w8_SwinIR-M_x4.pth",
+    "001_classicalSR_DF2K_s64w8_SwinIR-M_x8.pth": "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DF2K_s64w8_SwinIR-M_x8.pth",
+    # DRUNet denoiser prior for DPIR (plug-and-play non-blind deblurring)
+    "drunet_color.pth": "https://github.com/cszn/KAIR/releases/download/v1.0/drunet_color.pth",
     "zerodce_pp.pth": "https://raw.githubusercontent.com/Li-Chongyi/Zero-DCE_extension/main/Zero-DCE%2B%2B/snapshots_Zero_DCE%2B%2B/Epoch99.pth",
 }
 
@@ -52,9 +57,9 @@ GLOBAL_CAP = 16384 * 28 * 28  # whole-image restoration: up to the model's max_p
 _cap = CROP_CAP
 
 
-def sr_scale(img):
+def sr_scale(img, smax=4.0):
     w, h = img.size
-    return float(np.clip(math.sqrt(_cap / (w * h)), 1.0, 4.0))
+    return float(np.clip(math.sqrt(_cap / (w * h)), 1.0, smax))
 
 
 def to_tensor(img):
@@ -64,6 +69,8 @@ def to_tensor(img):
 
 def to_pil(t):
     a = t[0].clamp(0, 1).permute(1, 2, 0).float().cpu().numpy()
+    if not np.isfinite(a).all():  # clamp keeps NaN, which would silently become black pixels
+        raise FloatingPointError("restorer output contains NaN/inf (fp16 overflow?)")
     return Image.fromarray((a * 255.0).round().astype(np.uint8))
 
 
@@ -183,15 +190,17 @@ def bicubic(img):
     return img.resize((round(w * s), round(h * s)), Image.BICUBIC)
 
 
-def _sr(fname):
+def _sr(fname, native=4, half=True):
     def f(img):
-        s = sr_scale(img)
+        # crops: at most x4 (same size as the bicubic control); whole image: up to the model's native scale
+        s = sr_scale(img, smax=float(native) if _cap == GLOBAL_CAP else 4.0)
         w, h = img.size
         target = (round(w * s), round(h * s))
         if s <= 1.0:
             return img
         m = _spandrel(fname)
-        y = to_pil(run_tiled(m.model, to_tensor(img), scale=m.scale, tile=256, overlap=16, pad_to=1))
+        y = to_pil(run_tiled(m.model, to_tensor(img), scale=m.scale, tile=256, overlap=16, pad_to=1,
+                                   half=half))
         return _resize_to(y, target)
     return f
 
@@ -201,6 +210,56 @@ def _one2one(fname, tile=384, half=True):
         m = _spandrel(fname)
         return to_pil(run_tiled(m.model, to_tensor(img), scale=1, tile=tile, overlap=32, pad_to=8, half=half))
     return f
+
+
+class _NoiseMapped(nn.Module):
+    """DRUNet takes the noise level as a 4th input channel; this keeps run_tiled's 3-channel interface."""
+
+    def __init__(self, net):
+        super().__init__()
+        self.net, self.sigma = net, 0.0
+
+    def forward(self, x):
+        return self.net(torch.cat([x, torch.full_like(x[:, :1], self.sigma)], 1))
+
+
+def _psf2otf(k, shape):
+    """Kernel -> optical transfer function of an image of `shape` (H, W), centred at the origin."""
+    otf = torch.zeros(shape)
+    kh, kw = k.shape
+    otf[:kh, :kw] = k
+    otf = torch.roll(otf, (-(kh // 2), -(kw // 2)), dims=(0, 1))
+    return torch.fft.fft2(otf)
+
+
+@torch.no_grad()
+def dpir(img, kernel=None, iters=8, noise=7.65 / 255, lam=0.23, sigma1=49.0):
+    """DPIR non-blind deblurring (Zhang et al., TPAMI 2021): half-quadratic splitting that alternates an FFT
+    data step with the known PSF and a DRUNet denoising step, sigma decreasing from 49/255 to the noise level.
+    Adapted from KAIR main_dpir_deblur.py / utils_pnp.py (MIT licence). The image is reflect-padded so that the
+    circular FFT model matches the reflect-border blur of src/degrade.py. noise=7.65/255 (KAIR default): with
+    a lower value the boundary mismatch of small crops is amplified (checked on MME-RealWorld crops)."""
+    if kernel is None:
+        return img
+    k = torch.from_numpy(np.asarray(kernel, np.float32))
+    pad = 2 * max(k.shape)
+    y = to_tensor(img)
+    h, w = y.shape[2:]
+    y = F.pad(y, (pad, pad, pad, pad), mode="reflect" if min(h, w) > pad else "replicate")
+    dev = DEVICE                                   # FFT data step on the GPU when available (36 MP images)
+    otf = _psf2otf(k, y.shape[2:]).to(dev)
+    fy = torch.conj(otf) * torch.fft.fft2(y.to(dev))
+    f2 = otf.abs() ** 2
+    del otf
+    sig = np.logspace(np.log10(sigma1), np.log10(max(noise * 255, 0.255)), iters).astype(np.float32) / 255.0
+    rho = lam * noise ** 2 / sig ** 2
+    net = _NoiseMapped(_spandrel("drunet_color.pth").model)
+    x = y
+    for i in range(iters):
+        x = torch.real(torch.fft.ifft2((fy + rho[i] * torch.fft.fft2(x.to(dev))) / (f2 + rho[i]))).cpu()
+        net.sigma = float(sig[i])
+        x = run_tiled(net, x.clamp(0, 1), scale=1, tile=512, overlap=32, pad_to=8, half=False)
+    return to_pil(x[:, :, pad:pad + h, pad:pad + w])
 
 
 def zerodce(img):
@@ -231,6 +290,9 @@ TOOLS = {
     "denoise_restormer": _one2one("gaussian_color_denoising_blind.pth"),
     "denoise_scunet": _one2one("scunet_color_real_psnr.pth", tile=256, half=False),
     "dejpeg_fbcnn": _one2one("fbcnn_color.pth", tile=384, half=False),
+    "sr_swinir": _sr("001_classicalSR_DF2K_s64w8_SwinIR-M_x4.pth", half=False),  # faithful SR, bicubic-trained; fp16 gives NaN (all-black output)
+    "sr_swinir_x8": _sr("001_classicalSR_DF2K_s64w8_SwinIR-M_x8.pth", native=8, half=False),
+    "deblur_dpir": dpir,                             # non-blind: needs the true PSF (oracle kernel)
     "lowlight_zerodce": zerodce,
     "lowlight_gamma": autogamma,
 }
@@ -260,7 +322,10 @@ def _to_cpu():
     torch.cuda.empty_cache()
 
 
-def apply(name, img, whole_image=False):
+NEEDS_KERNEL = {"deblur_dpir"}
+
+
+def apply(name, img, whole_image=False, kernel=None):
     """whole_image=True raises the SR output cap from CROP_CAP to GLOBAL_CAP (global baseline).
     On CUDA OOM (vLLM shares the GPU): free the cache and retry, then fall back to the CPU."""
     global _cap
@@ -268,6 +333,8 @@ def apply(name, img, whole_image=False):
     try:
         for attempt in range(3):
             try:
+                if name in NEEDS_KERNEL:
+                    return TOOLS[name](img.convert("RGB"), kernel=kernel)
                 return TOOLS[name](img.convert("RGB"))
             except torch.OutOfMemoryError:
                 torch.cuda.empty_cache()

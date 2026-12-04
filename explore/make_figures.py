@@ -157,6 +157,60 @@ def fig_e2_ocr(t):
     plt.close(fig)
 
 
+def _acc_file(tag, cond):
+    """Accuracy (%) straight from a result file (the OCR-phase tags are not in summary.json)."""
+    p = os.path.join(ROOT, "results", tag, f"mmerw_ocr__{cond}__deepeyes.jsonl")
+    if not os.path.exists(p):
+        return None
+    rs = [json.loads(line) for line in open(p)]
+    return 100 * sum(r["correct"] for r in rs) / len(rs) if len(rs) >= 1000 else None
+
+
+def fig_o_ocr():
+    """OCR phase summary: the realistic restorer on the crop vs on the whole image, against the two oracles."""
+    degs = [("lowres2", "low resolution x4", "sr_swinir", "SwinIR"),
+            ("motion_blur2", "motion blur", "deblur_motion", "Restormer"),
+            ("gauss_blur2", "defocus blur", "deblur_defocus", "Restormer")]
+    series = [("none", "no restoration", GRAY, lambda d, t: ("e1", f"{d}__none")),
+              ("crop", "restorer on the zoomed crop", BLUE, lambda d, t: ("o2", f"{d}__forced-{t}")),
+              ("perfect", "perfect crop (oracle)", AQUA,
+               lambda d, t: ("e2b" if d.startswith("lowres") else "o1", f"{d}__clean_crop")),
+              ("place", "perfect crop at the right place (oracle)", YELLOW,
+               lambda d, t: ("o4", f"{d}__clean_crop+box-e1clean")),
+              ("global", "restorer on the whole image", ORANGE, lambda d, t: ("o2", f"{d}__global-{t}"))]
+    fig, ax = plt.subplots(figsize=(8.2, 4.1))
+    w = 0.15
+    for k, (key, name, col, src) in enumerate(series):
+        pts = []
+        for i, (d, _, tool, _) in enumerate(degs):
+            acc = _acc_file(*src(d, tool))
+            if acc is not None:
+                pts.append((i + (k - 2) * (w + 0.012), acc, d))
+        if not pts:
+            continue
+        xs, ys, ds = zip(*pts)
+        ax.bar(xs, ys, width=w, color=col, label=name, edgecolor="white", linewidth=1)
+        if key in ("crop", "global"):
+            for x, y, d in zip(xs, ys, ds):
+                base = _acc_file("e1", f"{d}__none")
+                ax.annotate(f"{y - base:+.0f}", (x, y), xytext=(0, 3), textcoords="offset points",
+                            ha="center", fontsize=8, color=TEXT)
+    clean = _acc_file("e1", "clean__none")
+    if clean:
+        ax.axhline(clean, color=GRAY, lw=1, ls="--")
+        ax.annotate(f"clean image {clean:.1f}", (1, clean), xycoords=("axes fraction", "data"), xytext=(0, 3),
+                    textcoords="offset points", ha="right", color=TEXT2, fontsize=8)
+    ax.set_xticks(range(len(degs)), [f"{lab}\n({name})" for _, lab, _, name in degs])
+    ax.set_ylabel("accuracy (%)")
+    ax.set_ylim(0, 100)
+    ax.grid(axis="x", visible=False)
+    ax.set_title("OCR phase. Restoring the crop vs the whole image (MME-RealWorld OCR, n=1000)", loc="left",
+                 color=TEXT)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, fontsize=8)
+    fig.savefig(os.path.join(OUT, "o_ocr_summary.png"))
+    plt.close(fig)
+
+
 E5C_POLICIES = [("none", "none (DeepEyes as released)"), ("global-oracle", "whole image, oracle restorer"),
                 ("rule_global-rules_image", "whole image, rules pick restorer"),
                 ("global-sr_esrgan", "whole image, Real-ESRGAN always"), ("oracle", "crop, oracle restorer"),
@@ -217,5 +271,6 @@ if __name__ == "__main__":
     fig_e1(t, "hr4k")
     fig_e2(t)
     fig_e2_ocr(t)
+    fig_o_ocr()
     fig_e5c()
     print(f"[figures] wrote {sorted(os.listdir(OUT))}")

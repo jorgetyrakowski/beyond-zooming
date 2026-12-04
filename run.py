@@ -32,11 +32,25 @@ def cond_name(a):
         pol += "-" + os.path.splitext(os.path.basename(a.rules_path))[0]
     if a.policy == "prompt_generic":
         pol += f"-{a.restore_impl}"
+    if getattr(a, "crop_tool", None):
+        pol += f"+crop-{a.crop_tool}"
+    if getattr(a, "box_from", None):
+        pol += f"+box-{a.box_from_name}"
     if a.return_both:
         pol += "-both"
     if a.policy == "probe":
         pol += f"-{a.probe_region}"
     return f"{a.bench}__{deg}__{pol}"
+
+
+def load_box_map(path):
+    """{id: (first zoom box, input size)} from a result file (e.g. the clean run)."""
+    out = {}
+    for r in map(json.loads, open(path)):
+        zs = [c for c in r.get("tool_calls", []) if c.get("box") and c.get("name") == "image_zoom_in_tool"]
+        if zs:
+            out[r["id"]] = (zs[0]["box"], r["input_size"])
+    return out
 
 
 async def main(a):
@@ -52,6 +66,7 @@ async def main(a):
     todo = [s for s in samples if s.id not in done]
     print(f"[run] {out_path}: {len(done)} done, {len(todo)} to go", flush=True)
     a.rules = rules.load_rules(a.rules_path)
+    a.box_map = load_box_map(a.box_from) if a.box_from else None
     sem = asyncio.Semaphore(a.concurrency)
     fout = open(out_path, "a")
     t0, n_done = time.time(), 0
@@ -129,6 +144,10 @@ if __name__ == "__main__":
     p.add_argument("--restore_impl", default="oracle", help="implementation behind the generic restore tool")
     p.add_argument("--return_both", action="store_true", help="return original + restored crop")
     p.add_argument("--rules_path", default=None)
+    p.add_argument("--crop_tool", default=None,
+                   help="also restore every zoom crop (from the degraded image) with this tool; 'clean' = ceiling")
+    p.add_argument("--box_from", default=None,
+                   help="result file whose first zoom box replaces the model's first zoom box (e.g. the clean run)")
     p.add_argument("--probe_region", default="full", choices=["full", "target"])
     p.add_argument("--max_turns", type=int, default=10)
     p.add_argument("--max_tokens", type=int, default=4096)
@@ -138,4 +157,9 @@ if __name__ == "__main__":
     p.add_argument("--model", default=None)
     p.add_argument("--tag", default="debug")
     a = p.parse_args()
+    # short name of the box source for the output file name, e.g. results/e1/mmerw_ocr__clean__none... -> e1clean
+    a.box_from_name = None
+    if a.box_from:
+        parts = os.path.normpath(a.box_from).split(os.sep)
+        a.box_from_name = parts[-2] + os.path.basename(a.box_from).split("__")[1]
     asyncio.run(main(a))

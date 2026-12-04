@@ -2,6 +2,7 @@
 runs never need GPU memory while vLLM is serving. Same code path as agent.Episode (policy=global).
 Usage: RESTORE_DEVICE=cuda python scripts/precompute_global.py                    (E2 jobs)
        RESTORE_DEVICE=cuda python scripts/precompute_global.py --mixed mixed,mixedB  (E5c draws)
+       RESTORE_DEVICE=cuda python scripts/precompute_global.py --job mmerw_ocr:motion_blur:2:deblur_dpir ...
 (normally through scripts/gpu_window.sh, which first stops the vLLM unit)"""
 import os
 import sys
@@ -34,6 +35,11 @@ if MIXED:
             JOBS += [(bench, deg, sev, t, s.id) for t in sorted(tools)]
 
 
+# explicit jobs (OCR phase): --job bench:deg:sev:tool, repeatable; replaces the default list
+if "--job" in sys.argv:
+    JOBS = [(j.split(":")[0], j.split(":")[1], int(j.split(":")[2]), j.split(":")[3])
+            for i, j in enumerate(sys.argv[1:], 1) if sys.argv[i - 1] == "--job"]
+
 _LOADED = {}
 
 
@@ -54,7 +60,7 @@ for job in JOBS:
             continue
         clean = Image.open(s.image_path).convert("RGB")
         img = degrade.apply(clean, deg, sev, key=s.id)
-        out = restorers.apply(tool, img, whole_image=True)
+        out = restorers.apply(tool, img, whole_image=True, kernel=degrade.kernel(deg, sev, s.id, img.size))
         if out.size != clean.size:
             out = out.resize(clean.size, Image.LANCZOS)
         os.makedirs(os.path.dirname(p), exist_ok=True)

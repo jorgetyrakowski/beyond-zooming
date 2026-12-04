@@ -19,6 +19,14 @@ Policies (cfg.policy):
   placebo         image_restore_tool exposed but returns the crop unchanged
   clean_crop      upper bound for crop restoration: every zoom crop is replaced by the same region of the
                   CLEAN image at its original resolution (a perfect restorer)
+
+Orthogonal options (OCR phase):
+  cfg.crop_tool   restore every zoom crop with this tool on top of the policy (typically `global`): the crop is
+                  taken from the DEGRADED image (the original evidence) at the zoomed region, while the model
+                  navigates the globally restored image. `clean` = the same region of the clean image (ceiling).
+  cfg.box_map     {id: (box, input_size)}: the FIRST zoom box is replaced by this box (e.g. where the model
+                  zoomed on the clean image), mapped to the current input size. Separates "wrong place" from
+                  "unreadable detail".
 """
 import asyncio
 import json
@@ -58,6 +66,21 @@ GLOBAL_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "d
 
 def global_cache_path(sid, degradation, severity, tool):
     return os.path.join(GLOBAL_CACHE, tool, f"{degradation}{severity}", re.sub(r"[^\w]", "_", sid) + ".png")
+
+
+CROP_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "cache", "crops")
+
+
+def crop_cache_path(sid, degradation, severity, tool, box):
+    """Restored crop of the DEGRADED image at `box` (degraded-image pixels); filled by scripts/precompute_crops.py."""
+    tag = "_".join(str(int(v)) for v in box)
+    return os.path.join(CROP_CACHE, tool, f"{degradation}{severity}", re.sub(r"[^\w]", "_", sid) + f"__{tag}.png")
+
+
+def map_box(box, src_size, dst_size):
+    fx, fy = dst_size[0] / src_size[0], dst_size[1] / src_size[1]
+    b = (round(box[0] * fx), round(box[1] * fy), round(box[2] * fx), round(box[3] * fy))
+    return (max(0, b[0]), max(0, b[1]), min(dst_size[0], max(b[2], b[0] + 1)), min(dst_size[1], max(b[3], b[1] + 1)))
 
 
 def to_model_size(img):
@@ -102,10 +125,10 @@ def crop_for_model(img):
     return img.resize((nw, nh), Image.BICUBIC)
 
 
-async def _restore(tool, img, whole_image=False):
+async def _restore(tool, img, whole_image=False, kernel=None):
     async with _restore_lock:
         t0 = time.time()
-        out = await asyncio.to_thread(restorers.apply, tool, img, whole_image)
+        out = await asyncio.to_thread(restorers.apply, tool, img, whole_image, kernel)
         return out, time.time() - t0
 
 
@@ -117,6 +140,7 @@ class Episode:
         self.n_img = 0
         # per-sample degradation (differs from the run-level one only for the 'mixed' set)
         self.deg, self.sev = degrade.resolve(cfg.degradation, cfg.severity, sample.id)
+        self._zoomed = False
         self.log = {"deg": self.deg, "sev": self.sev, "tool_calls": [], "assistant": [], "prompt_tokens": 0, "completion_tokens": 0,
                     "visual_tokens": 0, "restore_time": 0.0, "llm_time": 0.0}
 
@@ -130,8 +154,27 @@ class Episode:
     def _family(self):
         return degrade.FAMILY.get(self.deg.split("+")[0], "clean") if self.deg else "clean"
 
+    async def _restore_crop(self, tool, box, rec):
+        """Restore the DEGRADED image's region `box` (degraded pixels) with `tool`, using the precomputed cache."""
+        p = crop_cache_path(self.s.id, self.deg, self.sev, tool, box)
+        if os.path.exists(p):
+            rec["crop_cache"] = "hit"
+            return Image.open(p).convert("RGB")
+        rec["crop_cache"] = "miss"
+        out, dt = await _restore(tool, self.degraded.crop(box), kernel=self.kernel)
+        self.log["restore_time"] += dt
+        return out
+
     async def _zoom_postprocess(self, crop, rec):
         pol = self.cfg.policy
+        ct = getattr(self.cfg, "crop_tool", None)
+        if ct:
+            box = map_box(rec["box"], (self.W, self.H), self.degraded.size)
+            if ct == "clean":
+                rec["applied"] = "crop:clean"
+                return [self.clean.crop(map_box(rec["box"], (self.W, self.H), self.clean.size))]
+            rec["applied"] = f"crop:{ct}"
+            return [await self._restore_crop(ct, box, rec)]
         tool = None
         if pol == "forced":
             tool = self.cfg.tool
@@ -149,13 +192,24 @@ class Episode:
             tool = restorers.FAMILY_TOOL[fam]
         if tool is None or tool == "identity":
             return [crop]
-        restored, dt = await _restore(tool, crop)
-        self.log["restore_time"] += dt
+        if self.full is self.degraded:      # plain crop policies: the crop IS a degraded region -> cacheable
+            restored = await self._restore_crop(tool, tuple(rec["box"]), rec)
+        else:
+            restored, dt = await _restore(tool, crop, kernel=self.kernel)
+            self.log["restore_time"] += dt
         rec["applied"] = tool
         return [crop, restored] if self.cfg.return_both else [restored]
 
     async def _tool(self, name, args, rec):
         crop_box = parse_bbox(args, self.W, self.H, self.sx, self.sy)
+        bm = getattr(self.cfg, "box_map", None)
+        if bm and name == "image_zoom_in_tool" and not self._zoomed and self.s.id in bm:
+            box, size = bm[self.s.id]
+            rec["model_box"] = crop_box
+            crop_box = map_box(box, size, (self.W, self.H))
+            rec["box_override"] = True
+        if name == "image_zoom_in_tool":
+            self._zoomed = True
         rec["box"] = crop_box
         crop = self.full.crop(crop_box)
         rec["crop_size"] = crop.size
@@ -189,6 +243,8 @@ class Episode:
         t_start = time.time()
         clean = Image.open(s.image_path).convert("RGB")
         full = degrade.apply(clean, self.deg, self.sev, key=s.id)
+        self.degraded = full
+        self.kernel = degrade.kernel(self.deg, self.sev, s.id, full.size)
         tool = None
         if cfg.policy == "global":
             tool = restorers.FAMILY_TOOL[self._family()] if cfg.tool == "oracle" else cfg.tool
@@ -203,7 +259,7 @@ class Episode:
             if os.path.exists(cache):
                 full = Image.open(cache).convert("RGB")
             else:
-                full, dt = await _restore(tool, full, whole_image=True)
+                full, dt = await _restore(tool, full, whole_image=True, kernel=self.kernel)
                 # global baseline restores the whole image back to its ORIGINAL resolution (never larger)
                 if full.size != clean.size:
                     full = full.resize(clean.size, Image.LANCZOS)
@@ -211,7 +267,7 @@ class Episode:
                 os.makedirs(os.path.dirname(cache), exist_ok=True)
                 full.save(cache + ".tmp.png", compress_level=1)
                 os.replace(cache + ".tmp.png", cache)
-        self.clean = clean if cfg.policy == "clean_crop" else None
+        self.clean = clean if cfg.policy == "clean_crop" or getattr(cfg, "crop_tool", None) == "clean" else None
         del clean
         self.full = full
         self.W, self.H = full.size

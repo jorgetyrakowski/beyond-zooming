@@ -54,3 +54,37 @@ if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):
             v(); print("ok", k)
+
+
+def _photo(w=300, h=200):
+    rng = np.random.default_rng(0)
+    base = rng.integers(0, 255, (h // 10, w // 10, 3), dtype=np.uint8)
+    img = Image.fromarray(base).resize((w, h), Image.BICUBIC)
+    a = np.asarray(img).copy()
+    a[h // 3: h // 3 + 4, :] = 255          # sharp structure (text-like strokes)
+    a[:, w // 2: w // 2 + 3] = 0
+    return Image.fromarray(a)
+
+
+def test_motion_kernel_is_the_applied_kernel():
+    """degrade.kernel() returns exactly the PSF that motion_blur applies (bit-identical output)."""
+    import cv2
+    img = _photo()
+    k = degrade.kernel("motion_blur", 2, "id1", img.size)
+    ref = cv2.filter2D(np.asarray(img), -1, k, borderType=cv2.BORDER_REFLECT)
+    assert np.array_equal(np.asarray(degrade.apply(img, "motion_blur", 2, key="id1")), ref)
+    assert abs(k.sum() - 1) < 1e-5 and degrade.kernel("lowres", 2, "id1", img.size) is None
+
+
+def test_gauss_kernel_matches_cv2():
+    import cv2
+    img = _photo()
+    k = degrade.kernel("gauss_blur", 2, "x", img.size)
+    ours = cv2.filter2D(np.asarray(img).astype(np.float32), -1, k, borderType=cv2.BORDER_REFLECT)
+    ref = np.asarray(degrade.apply(img, "gauss_blur", 2)).astype(np.float32)
+    assert np.abs(ours - ref).mean() < 1.0
+
+
+def test_map_box_and_box_map():
+    assert agent.map_box((10, 20, 30, 40), (100, 100), (400, 200)) == (40, 40, 120, 80)
+    assert agent.map_box((0, 0, 100, 100), (100, 100), (100, 100)) == (0, 0, 100, 100)
