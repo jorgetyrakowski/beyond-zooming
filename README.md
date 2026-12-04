@@ -27,17 +27,7 @@ MAI final project, team 11. Progress page for the team.
 
 ## The pipeline and what we vary
 
-```mermaid
-flowchart LR
-    I["degraded image"] --> G{"restore the<br/>whole image?"}
-    G --> M["DeepEyes thinks"]
-    M --> Z["image_zoom_in_tool<br/>crops a region"]
-    Z --> C{"restore<br/>the crop?"}
-    C --> M
-    M --> A["answer"]
-    O1(["oracle: perfect crop<br/>(same region of the clean image)"]) -.-> C
-    O2(["oracle: right place<br/>(box chosen on the clean image)"]) -.-> Z
-```
+![Pipeline](results/figures/pipeline.png)
 
 - **Crop restoration** is the proposal: each zoom crop is restored before it goes back to the model.
 - **Whole-image restoration** ("restore-then-zoom") is the comparison: restore once, then let DeepEyes zoom as usual.
@@ -218,6 +208,7 @@ After the runs:
 python analyze.py --write                    # results/summary.{json,md}: accuracy, 95% CI, zooms per question, ...
 python explore/make_figures.py               # results/figures/*.png
 python explore/make_text_illustration.py     # results/figures/text_illustration.png (synthetic, CPU)
+python explore/make_pipeline_diagram.py      # results/figures/pipeline.png
 python explore/o_analyze.py                  # McNemar tests for every OCR condition (other explore/*_analyze*.py likewise)
 ```
 
