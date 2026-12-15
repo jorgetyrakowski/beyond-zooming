@@ -61,8 +61,7 @@ for job in JOBS:
         clean = Image.open(s.image_path).convert("RGB")
         img = degrade.apply(clean, deg, sev, key=s.id)
         out = restorers.apply(tool, img, whole_image=True, kernel=degrade.kernel(deg, sev, s.id, img.size))
-        if out.size != clean.size:
-            out = out.resize(clean.size, Image.LANCZOS)
+        out = restorers.fit_to(out, clean.size, tool)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         out.save(p + ".tmp.png", compress_level=1)
         os.replace(p + ".tmp.png", p)

@@ -1,7 +1,7 @@
 """Analysis of the OCR phase (O1-O4) on MME-RealWorld OCR: every condition against no restoration (E1, same
 degradation) with exact McNemar, % of answers changed and per-subtask accuracy; optional second reference.
 
-    python explore/o_analyze.py                       # all OCR conditions of E1/E2/E2b/O1-O4
+    python explore/o_analyze.py                       # all OCR conditions of E1/E2/E2b/O1-O4/R/D
     python explore/o_analyze.py --vs global-bicubic   # also compare against this E2/O2 policy, same degradation
 """
 import argparse
@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from src import scoring  # noqa: E402
 
-TAGS = ["e2", "e2b", "o1", "o2", "o3", "o4"]
+TAGS = ["e2", "e2b", "o1", "o2", "o3", "o4", "r1", "r2", "r3", "d1", "d2"]
 
 
 def load(p):
@@ -60,7 +60,7 @@ def main():
     # per subtask for the O-phase files
     print("\nper subtask (accuracy %):")
     for f in files:
-        if f.split(os.sep)[-2] not in ("o1", "o2", "o3", "o4"):
+        if f.split(os.sep)[-2] not in ("o1", "o2", "o3", "o4", "r1", "r2", "r3", "d1", "d2"):
             continue
         cat = defaultdict(list)
         for r in load(f).values():

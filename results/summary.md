@@ -4,6 +4,12 @@ acc = accuracy %, [lo, hi] = 95% bootstrap CI, zoom/restore = tool calls per que
 
 | tag | bench | degradation | policy | n | acc | lo | hi | unparsed | zoom | restore | restored_frac | vis_tok | sec |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| d1 | mmerw_ocr | haze2 | global-dehaze_dcp | 1000 | 88.80 | 86.90 | 90.70 | 0.10 | 1.00 | 0.00 | 0.00 | 5960.48 | 16.98 |
+| d1 | mmerw_ocr | haze2 | none | 1000 | 87.30 | 85.20 | 89.30 | 0.00 | 1.00 | 0.00 | 0.00 | 5963.87 | 16.27 |
+| d1 | mmerw_ocr | overexposure2 | global-expogamma | 1000 | 83.60 | 81.30 | 86.10 | 0.20 | 1.00 | 0.00 | 0.00 | 5965.09 | 16.81 |
+| d1 | mmerw_ocr | overexposure2 | none | 1000 | 82.90 | 80.60 | 85.20 | 0.10 | 1.00 | 0.00 | 0.00 | 5969.22 | 16.35 |
+| d2 | mmerw_ocr | haze3 | none | 1000 | 87.40 | 85.20 | 89.40 | 0.00 | 1.00 | 0.00 | 0.00 | 5954.65 | 15.96 |
+| d2 | mmerw_ocr | overexposure3 | none | 1000 | 79.10 | 76.40 | 81.40 | 0.20 | 1.00 | 0.00 | 0.00 | 5978.21 | 16.14 |
 | e0 | hr4k | clean | none | 800 | 73.25 | 70.12 | 76.25 | 0.12 | 1.03 | 0.00 | 0.00 | 15568.49 | 8.63 |
 | e0 | vstar | clean | none | 191 | 86.91 | 81.67 | 91.62 | 0.00 | 1.00 | 0.00 | 0.00 | 4500.08 | 8.87 |
 | e0_keep | vstar | clean | none | 191 | 89.00 | 84.29 | 93.19 | 0.00 | 1.00 | 0.00 | 0.00 | 4498.45 | 8.81 |
@@ -159,3 +165,13 @@ acc = accuracy %, [lo, hi] = 95% bootstrap CI, zoom/restore = tool calls per que
 | o4 | mmerw_ocr | lowres2 | none+box-e1clean | 1000 | 68.90 | 66.10 | 71.90 | 0.00 | 1.00 | 0.00 | 0.00 | 453.50 | 5.09 |
 | o4 | mmerw_ocr | motion_blur2 | clean_crop+box-e1clean | 1000 | 71.80 | 69.10 | 74.50 | 0.00 | 1.00 | 0.00 | 1.00 | 5960.20 | 16.01 |
 | o4 | mmerw_ocr | motion_blur2 | none+box-e1clean | 1000 | 60.00 | 56.80 | 63.00 | 0.10 | 1.00 | 0.00 | 0.00 | 5960.35 | 16.29 |
+| r1 | mmerw_ocr | lowres2 | global-bicubic_x2 | 1000 | 74.80 | 72.10 | 77.40 | 0.10 | 1.00 | 0.00 | 0.00 | 1829.02 | 6.41 |
+| r1 | mmerw_ocr | lowres2 | global-nearest | 1000 | 71.50 | 68.60 | 74.30 | 0.00 | 1.00 | 0.00 | 0.00 | 6014.50 | 16.24 |
+| r2 | mmerw_ocr | lowres_real2 | global-bicubic | 1000 | 68.30 | 65.30 | 71.10 | 0.00 | 1.00 | 0.00 | 0.00 | 6032.08 | 16.37 |
+| r2 | mmerw_ocr | lowres_real2 | global-sr_esrgan | 1000 | 62.60 | 59.70 | 65.60 | 0.00 | 1.00 | 0.00 | 0.00 | 6017.65 | 16.44 |
+| r2 | mmerw_ocr | lowres_real2 | global-sr_esrnet | 1000 | 63.20 | 60.10 | 66.30 | 0.00 | 1.01 | 0.00 | 0.00 | 6009.05 | 16.05 |
+| r2 | mmerw_ocr | lowres_real2 | global-sr_swinir | 1000 | 64.30 | 61.30 | 67.30 | 0.00 | 1.00 | 0.00 | 0.00 | 6022.76 | 16.29 |
+| r2 | mmerw_ocr | lowres_real2 | none | 1000 | 65.20 | 62.40 | 68.10 | 0.10 | 1.00 | 0.00 | 0.00 | 460.20 | 5.13 |
+| r3 | mmerw_ocr | lowres_real1 | global-bicubic | 1000 | 81.90 | 79.60 | 84.30 | 0.10 | 1.00 | 0.00 | 0.00 | 5974.25 | 16.69 |
+| r3 | mmerw_ocr | lowres_real1 | none | 1000 | 77.60 | 74.90 | 80.20 | 0.10 | 1.00 | 0.00 | 0.00 | 1826.27 | 6.07 |
+| r3 | mmerw_ocr | lowres_real2 | global-bicubic_x2 | 1000 | 67.00 | 64.00 | 69.70 | 0.00 | 1.00 | 0.00 | 0.00 | 1837.81 | 6.41 |

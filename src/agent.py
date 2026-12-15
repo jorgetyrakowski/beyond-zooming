@@ -260,9 +260,9 @@ class Episode:
                 full = Image.open(cache).convert("RGB")
             else:
                 full, dt = await _restore(tool, full, whole_image=True, kernel=self.kernel)
-                # global baseline restores the whole image back to its ORIGINAL resolution (never larger)
-                if full.size != clean.size:
-                    full = full.resize(clean.size, Image.LANCZOS)
+                # global baseline restores the whole image back to its ORIGINAL resolution (never larger),
+                # except KEEP_SIZE tools (bicubic_x2: deployable, the original size is unknown)
+                full = restorers.fit_to(full, clean.size, tool)
                 self.log["restore_time"] += dt
                 os.makedirs(os.path.dirname(cache), exist_ok=True)
                 full.save(cache + ".tmp.png", compress_level=1)

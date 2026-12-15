@@ -211,6 +211,85 @@ def fig_o_ocr():
     plt.close(fig)
 
 
+def _acc_tokens(tag, cond):
+    """(accuracy %, CI low, CI high, median visual tokens) of a finished MME-RealWorld OCR run, or None."""
+    p = os.path.join(ROOT, "results", tag, f"mmerw_ocr__{cond}__deepeyes.jsonl")
+    if not os.path.exists(p):
+        return None
+    rs = [json.loads(line) for line in open(p)]
+    if len(rs) < 1000:
+        return None
+    acc, lo, hi = (100 * v for v in scoring.bootstrap_ci([bool(r["correct"]) for r in rs]))
+    tok = sorted(r["visual_tokens"] for r in rs)[len(rs) // 2]
+    return acc, lo, hi, tok
+
+
+def fig_r_tokens():
+    """R. Low-resolution text: is the whole-image gain restored information or visual-token budget?
+    Left: accuracy vs the visual tokens the model receives. Right: each restorer on the synthetic (bicubic) and the
+    camera-like low resolution (blur + area downsample + noise + JPEG), both x4."""
+    native = [(lab, _acc_tokens(tag, c)) for lab, tag, c in
+              (("low res x4", "e1", "lowres2__none"), ("low res x2", "e1", "lowres1__none"),
+               ("clean", "e1", "clean__none"))]
+    native = [(lab, v) for lab, v in native if v]
+    up = [(lab, _acc_tokens(tag, c)) for lab, tag, c in
+          (("x4 + bicubic x2, size unknown", "r1", "lowres2__global-bicubic_x2"),
+           ("x4 + nearest", "r1", "lowres2__global-nearest"),
+           ("x4 + bicubic", "e2", "lowres2__global-bicubic"))]
+    up = [(lab, v) for lab, v in up if v]
+    tools = [("none", "no restoration"), ("bicubic", "bicubic"), ("sr_swinir", "SwinIR (bicubic-trained)"),
+             ("sr_esrgan", "Real-ESRGAN"), ("sr_esrnet", "Real-ESRNet")]
+    src = {"synthetic": lambda t: ("e1", "lowres2__none") if t == "none" else
+           ("o2" if t == "sr_swinir" else "e2", f"lowres2__global-{t}"),
+           "camera-like": lambda t: ("r2", "lowres_real2__none" if t == "none" else f"lowres_real2__global-{t}")}
+    if len(native) < 2:
+        return
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.0), gridspec_kw={"width_ratios": [1.1, 1]})
+    xs = [v[3] for _, v in native]
+    a1.plot(xs, [v[0] for _, v in native], color=GRAY, lw=2, marker="o", ms=8, mec="white", mew=1.5, zorder=2)
+    for lab, v in native:
+        right = lab == "low res x4"  # below-right for the first point, above-left for the others: off the line
+        a1.annotate(f"{lab} {v[0]:.1f}", (v[3], v[0]), xytext=(6, -8) if right else (-8, 4),
+                    textcoords="offset points", ha="left" if right else "right", va="top" if right else "bottom",
+                    fontsize=8, color=TEXT2)
+    for lab, v in up:
+        a1.plot(v[3], v[0], "o", color=BLUE, ms=8, mec="white", mew=1.5, zorder=4)
+        mid = v[3] < 2000  # the x2 point sits alone mid-axis: label it below-right, clear of the gray line
+        a1.annotate(f"{lab} {v[0]:.1f}", (v[3], v[0]), xytext=(7, -5) if mid else (-7, 0),
+                    textcoords="offset points", ha="left" if mid else "right", va="top" if mid else "center",
+                    fontsize=8, color=TEXT)
+    a1.set_xscale("log")
+    a1.set_xticks([200, 500, 1000, 2000, 4000], ["200", "500", "1000", "2000", "4000"])
+    a1.minorticks_off()
+    a1.set_xlim(150, 6000)
+    a1.set_ylim(63, 92)
+    a1.set_xlabel("visual tokens per image (median, log scale)")
+    a1.set_ylabel("accuracy (%)")
+    a1.set_title("Accuracy vs the visual tokens the model sees", loc="left", color=TEXT, fontsize=10)
+    names = [n for _, n in tools]
+    for k, (deg, col) in enumerate((("synthetic", BLUE), ("camera-like", ORANGE))):
+        for i, (t, _) in enumerate(tools):
+            v = _acc_tokens(*src[deg](t)) if not (deg == "synthetic" and t == "sr_esrnet") else None
+            if v is None:
+                continue
+            y = i + (k - 0.5) * 0.3
+            a2.plot([v[1], v[2]], [y, y], color=col, lw=2, solid_capstyle="round")
+            a2.plot(v[0], y, "o", color=col, ms=8, mec="white", mew=1.5, label=f"{deg} low res x4" if i == 0 else None)
+            a2.annotate(f"{v[0]:.1f}", (v[2], y), xytext=(5, 0), textcoords="offset points", va="center",
+                        fontsize=8, color=TEXT)
+    a2.set_yticks(range(len(tools)), names)
+    a2.invert_yaxis()
+    a2.grid(axis="y", visible=False)
+    a2.set_xlabel("accuracy (%), 95% bootstrap CI")
+    a2.set_title("Whole-image restorer, by kind of low resolution", loc="left", color=TEXT, fontsize=10)
+    a2.legend(loc="upper center", bbox_to_anchor=(0.4, -0.16), ncol=2, fontsize=8)
+    fig.suptitle("R. Low-resolution text (MME-RealWorld OCR, n=1000): restoration or token budget?", x=0.01,
+                 ha="left", color=TEXT, fontsize=11)
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "r_lowres_tokens.png"))
+    plt.close(fig)
+
+
 E5C_POLICIES = [("none", "none (DeepEyes as released)"), ("global-oracle", "whole image, oracle restorer"),
                 ("rule_global-rules_image", "whole image, rules pick restorer"),
                 ("global-sr_esrgan", "whole image, Real-ESRGAN always"), ("oracle", "crop, oracle restorer"),
@@ -272,5 +351,6 @@ if __name__ == "__main__":
     fig_e2(t)
     fig_e2_ocr(t)
     fig_o_ocr()
+    fig_r_tokens()
     fig_e5c()
     print(f"[figures] wrote {sorted(os.listdir(OUT))}")

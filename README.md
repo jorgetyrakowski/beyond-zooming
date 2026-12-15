@@ -10,6 +10,9 @@ MAI final project, team 11. Progress page for the team.
 1. **Restoring the zoomed region helps on text only for motion blur.** Restormer on the zoom crop gives +5.7 points (59.5 → 65.2, p<1e-7). On low resolution (SwinIR, Real-ESRGAN) and on defocus blur it gives nothing significant.
 2. **The reason is where the model zooms.** Under degradation, only 55–60% of the zooms land on the text the model reads in the clean image. Even a perfect crop at the right place gives at most +6 to +12.
 3. **Restoring the whole image before the episode works much better:** +9.7 for low resolution and +20 for motion blur, with the same restorers. Once the whole image is restored, restoring the crop adds almost nothing.
+4. **The low-resolution gain is optimistic.**
+   - Our synthetic low resolution is bicubic. On a camera-like low resolution (blur, area downsample, noise, JPEG), whole-image bicubic gives +3.1 at ×4 and +4.3 at ×2.
+   - Learned super-resolution (SwinIR, Real-ESRGAN, Real-ESRNet) gives nothing or makes it worse. See [R](#low-resolution-restored-information-or-token-budget-r).
 
 ## Status
 
@@ -21,9 +24,11 @@ MAI final project, team 11. Progress page for the team.
 | Plan point 2: restore tool offered through the prompt | done, zero-shot: it does not work |
 | Plan point 3: rule-based trigger | done: 99% correct on whole images |
 | Plan point 5: mixed degradations, and who identifies them | done: rules plus whole-image restoration +4.9; the model cannot identify most degradations |
-| Plan point 4: RL fine-tuning | not done (out of scope for the compute we have) |
+| Plan point 4: RL fine-tuning | not on our GPU; a team RL pilot exists, see [Work elsewhere in the team](#work-elsewhere-in-the-team) |
+| Low resolution: token budget vs restoration, camera-like low resolution (R) | done |
+| Two more degradations on text: overexposure and haze (D) | done at severity 2 |
 | Text at a milder severity, closer to "hard to read" (O5) | not run |
-| Real low-quality text images instead of synthetic degradations | not done |
+| Real low-quality text images instead of synthetic degradations | not done; a camera-like synthetic low resolution is the closest we have |
 
 ## The pipeline and what we vary
 
@@ -67,6 +72,7 @@ Gains are against "no restoration" on the same 1000 questions (exact McNemar tes
 - **The whole image restored with the same restorer beats every crop oracle.** It repairs the full view, and the model then zooms to the right place again (about 70% instead of 55–60%).
 - **The restorer must be faithful.**
   - On the whole image, SwinIR gives +9.7 and plain bicubic +8.1, but Real-ESRGAN gives −0.8: GAN super-resolution invents wrong strokes.
+  - On a camera-like low resolution, SwinIR's edge disappears (R below).
   - At ×8 even SwinIR falls below bicubic (59.6 vs 62.8).
   - Strong defocus cannot be undone, not even with the exact blur kernel (DPIR).
 - **Restoring the crop on top of a restored whole image (O3)** adds 0 to +0.6 with a real restorer, and only +1.5 to +2.0 with a perfect crop.
@@ -83,6 +89,56 @@ On the clean image the model zooms to the text it needs and answers 88.7% right.
 | low resolution ×4, whole image restored (bicubic) | **71.5%** | 78.2 | 70.2 |
 
 The perfect-crop gain is almost entirely in the questions where the zoom is in the right place: at ×4, +4.7 there and 0.0 where it moved. A restored crop arrives after the model has already chosen where to look. A restored whole image fixes the choice itself.
+
+## Low resolution: restored information or token budget? (R)
+Low resolution ×4 shrinks the image the model sees from about 3528 visual tokens to 226. Whole-image restoration brings that number back up. Two worries came up in the team discussion:
+- the gain may be just the token budget;
+- bicubic and SwinIR may look good only because our synthetic low resolution is itself bicubic.
+
+To test both, the R runs add:
+- two upsamplers that separate the token count from interpolation and from knowing the original size;
+- a **camera-like** low resolution, as in BSRGAN / Real-ESRGAN: Gaussian blur, area downsample ×4, noise σ = 3, JPEG q = 75.
+
+| | visual tokens | synthetic (bicubic) ×4 | camera-like ×4 |
+|---|---|---|---|
+| no restoration | 226 | 67.8 | 65.2 |
+| nearest (pixel replication) to the original size | ~3600 | 71.5 (+3.7) | |
+| bicubic ×2, original size unknown | ~890 | 74.8 (+7.0) | 67.0 (+1.8, n.s.) |
+| bicubic to the original size | ~3600 | 75.9 (+8.1) | **68.3 (+3.1, p=0.02)** |
+| SwinIR (trained on bicubic) | ~3600 | **77.5 (+9.7)** | 64.3 (−0.9, n.s.) |
+| Real-ESRGAN | ~3600 | 67.0 (−0.8) | 62.6 (−2.6, n.s.) |
+| Real-ESRNet | ~3600 | | 63.2 (−2.0, n.s.) |
+| native low resolution ×2 (for reference) | 881 | 80.2 | 77.6 |
+| low resolution ×2 + bicubic to the original size | ~3530 | | **81.9 (+4.3, p<1e-3)** |
+
+![R: token budget and camera-like low resolution](results/figures/r_lowres_tokens.png)
+
+- **The gain is not just the token count.**
+  - With the same tokens as bicubic, pixel replication gives only half the gain.
+  - Bicubic ×2, with 4× fewer tokens, gives almost all of it.
+- **Knowing the original size does not matter.** Bicubic ×2 vs bicubic to the original size: +1.1, p=0.36.
+- **The bicubic critique holds.**
+  - On camera-like low resolution, bicubic still helps, but only +3.1.
+  - SwinIR's edge disappears: it is 4.0 below bicubic, p=0.001.
+  - Real-ESRGAN / Real-ESRNet, trained for realistic degradations, are about 5 below bicubic.
+- **At the milder camera-like ×2, whole-image bicubic gives a clear +4.3.** It ends above native synthetic ×2.
+- For text, a cheap bicubic upsample of the whole image is the only low-resolution restorer that helped in every setting we tried. On camera-like input it gives +3 to +4.
+
+Scripts: `explore/r_lowres_tokens.sh`, `explore/r3_camera_like_followup.sh` and `explore/r_analyze.py`.
+
+## Two more degradations on text: overexposure and haze (D)
+| severity 2 | no restoration | whole image, classical restorer |
+|---|---|---|
+| overexposure (exposure gain 2.2, clipping) | 82.9 (−5.8 vs clean, p<1e-7) | 83.6 (two-sided gamma, n.s.) |
+| haze (mean transmission 0.5) | 87.3 (−1.4, p=0.054) | 88.8 (dark channel prior, +1.5, p=0.049) |
+
+- **Haze barely hurts text.** The strokes survive the loss of contrast, and the dark channel prior removes the small loss.
+- **Overexposure hurts.** The clipped strokes are gone, and no global mapping brings them back, the same as strong defocus.
+- **At severity 3:**
+  - haze still does not hurt (87.4, n.s.);
+  - overexposure gets worse (79.1, −9.6, p<1e-13).
+- Neither is a strong case for restoration on text: haze is harmless, and overexposure needs more than a global mapping.
+- Scripts: `explore/d_new_degradations.sh` and `explore/r3_camera_like_followup.sh`.
 
 ## Extension: other degradations, V*, and the experiment plan
 The same picture holds on objects (V*, 191 questions, ground-truth boxes) and on six degradation types.
@@ -109,10 +165,21 @@ The same picture holds on objects (V*, 191 questions, ground-truth boxes) and on
 ![E2 OCR](results/figures/e2_ocr_lowres.png)
 </details>
 
+## Work elsewhere in the team
+- **RL pilot** ([Brian90709/beyond-zooming-rl](https://github.com/Brian90709/beyond-zooming-rl)): GRPO training of DeepEyes with a whole-image restore tool, on motion blur.
+  - It learns to call the tool reliably, but it does not learn to restore selectively.
+  - It stays below the fixed restore-then-zoom pipeline; see its report for the numbers.
+- **Experiment B** (shared in the group chat, not in this repository): can DeepEyes itself decide when to restore the whole image?
+  - The model's own yes/no question works for motion blur.
+  - For low resolution, an image-size rule works better.
+- **Degradation detection over seven types** (low light, overexposure, defocus, haze, rain, snow, underwater): in progress.
+
 ## What this suggests (open for discussion)
 Our reading of the results so far, to discuss with the team:
 - **For text, restore-then-zoom looks like the practical design:** pick a faithful restorer with the no-reference rules, restore the whole image, then let the model zoom. On mixed degradations this reached oracle level at no cost on clean images.
 - **Crop restoration as proposed has a real but narrow window.** It works when the degradation is invertible (motion blur) and the zoom is already on the text. Making the model call a restorer itself (points 2 and 5) would likely need training (point 4), since zero-shot it does not use the tool well.
+- **Report the low-resolution gain with care.** On camera-like low resolution, only a cheap bicubic upsample helped (+3), not the learned super-resolution models (R). The +8 to +10 on synthetic low resolution should be read as an upper bound.
+- **New degradation types should be chosen by harm and invertibility.** Haze is invertible but harmless; overexposure is harmful but not invertible (D).
 - **Possible next steps:**
   - a milder severity (O5), closer to text that is hard but not impossible to read;
   - real low-quality text images instead of synthetic degradations;
@@ -129,12 +196,14 @@ Reading order:
 
 | id | question | script | verdict |
 |---|---|---|---|
-| E1, E2, E2b | baseline, low-resolution crop vs whole image, perfect crop (OCR part) | see the extension table | low res ×4 −21, blur −26 to −29; whole-image bicubic +8; perfect crop +2.5 |
+| E1, E2, E2b | baseline, low-resolution crop vs whole image, perfect crop (OCR part) | see the extension table | low res ×4 −21, blur −26 to −29; whole-image bicubic +8 (synthetic low res; +3 on camera-like, see R); perfect crop +2.5 |
 | O0 | Does the zoom drift under degradation? | `o0_ocr_zoom_drift.py` | yes: 55–60% of first zooms in the right place |
 | O1 | Perfect-crop ceiling under blur | `o1_ocr_ceiling_blur.sh` | +3.8 (defocus), +7.2 (motion) |
 | O2 | Faithful restorers (SwinIR, Restormer, DPIR) on the crop vs the whole image | `o2_ocr_restorers.sh`, `o_check_restorers.py` | crop: +5.7 on motion blur only; whole image: +10 (low res), +20 (motion), ~0 (defocus) |
 | O3 | Crop restoration on top of a restored whole image | `o3_ocr_global_plus_crop.sh` | adds 0 to +0.6 (perfect crop: +1.5 to +2) |
 | O4 | Zoom forced to the right place | `o4_ocr_fixed_box.sh` | alone 0; with a perfect crop +6 to +12 |
+| R | Low resolution: token budget, original size, camera-like low resolution | `r_lowres_tokens.sh`, `r_analyze.py` | bicubic ×2 is enough; on camera-like low res bicubic +3 (×4) / +4 (×2), learned SR ≤ 0 |
+| D | Overexposure and haze on text, with classical restorers | `d_new_degradations.sh` | overexposure −5.8 (sev. 3: −9.6), not restorable; haze −1.4, restored |
 
 Analysis of every OCR condition: `python explore/o_analyze.py`.
 

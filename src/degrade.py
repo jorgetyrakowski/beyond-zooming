@@ -19,11 +19,17 @@ LEVELS = {
     "lowlight": {1: (1.5, 0.45), 2: (2.0, 0.30), 3: (2.5, 0.18)},  # (gamma, gain)
     "jpeg": {1: 20, 2: 10, 3: 5},                 # JPEG quality
 }
-DEGRADATIONS = list(LEVELS)
+DEGRADATIONS = list(LEVELS)  # the original 6 (E1-E5); the ones below were added in the R/D phase
+LEVELS.update({
+    "lowres_real": {1: 2, 2: 4, 3: 8},            # camera-like low resolution: downsample factor (as lowres)
+    "overexposure": {1: 1.6, 2: 2.2, 3: 3.0},     # exposure gain before clipping
+    "haze": {1: 0.7, 2: 0.5, 3: 0.3},             # mean transmission t
+})
 
 # which degradation "family" each one belongs to (for tool matching / probe labels)
 FAMILY = {"lowres": "lowres", "gauss_blur": "blur", "motion_blur": "blur", "noise": "noise",
-          "lowlight": "lowlight", "jpeg": "jpeg", "clean": "clean"}
+          "lowlight": "lowlight", "jpeg": "jpeg", "clean": "clean",
+          "lowres_real": "lowres", "overexposure": "overexposure", "haze": "haze"}
 
 
 def _rng(key):
@@ -98,8 +104,38 @@ def jpeg(img, q, key=None):
     return Image.open(buf).convert("RGB")
 
 
+def lowres_real(img, f, key=None):
+    """Camera-like low resolution (first-order BSRGAN / Real-ESRGAN style), unlike `lowres` (plain bicubic):
+    optical blur (sigma 0.5*f on the HR image) -> area downsample by f -> sensor noise (sigma 3) -> JPEG q75."""
+    a = np.asarray(img)
+    a = cv2.GaussianBlur(a, (0, 0), sigmaX=0.5 * f, sigmaY=0.5 * f, borderType=cv2.BORDER_REFLECT)
+    h, w = a.shape[:2]
+    a = cv2.resize(a, (max(28, round(w / f)), max(28, round(h / f))), interpolation=cv2.INTER_AREA)
+    n = _rng(("lowres_real", key)).normal(0, 3.0, a.shape).astype(np.float32)
+    a = np.clip(a.astype(np.float32) + n, 0, 255).round().astype(np.uint8)
+    return jpeg(Image.fromarray(a), 75)
+
+
+def overexposure(img, gain, key=None):
+    """Overexposed photo: exposure gain in linear light, clipping, back to sRGB-like gamma."""
+    a = np.power(np.asarray(img).astype(np.float32) / 255.0, 2.2)
+    a = np.power(np.clip(a * gain ** 2.2, 0, 1), 1 / 2.2)
+    return Image.fromarray((a * 255.0).round().astype(np.uint8))
+
+
+def haze(img, t_mean, key=None):
+    """Atmospheric scattering I = J t + A (1 - t), airlight A = 0.9. No depth map, so transmission falls
+    linearly from the bottom (near) to the top (far) of the image, around t_mean (+-0.15)."""
+    a = np.asarray(img).astype(np.float32) / 255.0
+    h = a.shape[0]
+    t = np.clip(t_mean + 0.15 * np.linspace(-1.0, 1.0, h, dtype=np.float32), 0.05, 1.0)[:, None, None]
+    out = a * t + 0.9 * (1.0 - t)
+    return Image.fromarray((np.clip(out, 0, 1) * 255.0).round().astype(np.uint8))
+
+
 FUNCS = {"lowres": lowres, "gauss_blur": gauss_blur, "motion_blur": motion_blur, "noise": noise,
-         "lowlight": lowlight, "jpeg": jpeg}
+         "lowlight": lowlight, "jpeg": jpeg, "lowres_real": lowres_real, "overexposure": overexposure,
+         "haze": haze}
 
 
 def apply(img, degradation, severity, key=None):
@@ -115,7 +151,7 @@ def apply(img, degradation, severity, key=None):
 
 # E5c mixed set: each sample gets one (degradation, severity) drawn deterministically from its id.
 # 7 equiprobable types (clean + 6) x severity 1..3  -> ~14% clean.
-MIXED_TYPES = ["clean"] + DEGRADATIONS
+MIXED_TYPES = ["clean", "lowres", "gauss_blur", "motion_blur", "noise", "lowlight", "jpeg"]  # frozen: E5c draws
 
 
 def resolve(degradation, severity, key):

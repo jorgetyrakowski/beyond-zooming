@@ -481,3 +481,141 @@ Split by whether the perfect-crop run's first zoom landed where the clean run zo
 - Restoring the whole image already moves the zoom back to the right place (about 70% vs 55–60%), so the crop that the model receives is already a restored view of the right region; a second restoration on the crop has little left to fix.
 - Crop cache hit rate 39–50% (vLLM moves the first box by a few pixels); misses were restored on the CPU, results unaffected.
 - Verdict: region-level restoration does not add to whole-image restoration on text. The best pipeline stays restore-then-zoom.
+
+## R phase: low resolution, restored information or visual-token budget? (2026-12-15)
+Context from the team discussion:
+- Low resolution ×4 cuts the median visual tokens from 3528 to 226, and whole-image restoration brings them back to about 3550. So part of the "restoration" gain could just be giving the model more tokens.
+- 邱冠崴 also pointed out that bicubic and SwinIR-classical may look good only because our synthetic low resolution is itself bicubic.
+
+**Two tests:**
+- **r1:** two upsamplers that separate tokens from interpolation and from knowing the original size:
+  - `nearest`: pixel replication to the original size;
+  - `bicubic_x2`: always ×2, without using the original size.
+- **r2:** a camera-like low resolution (`lowres_real`, BSRGAN / Real-ESRGAN first-order style): Gaussian blur σ = 0.5·f, area downsample ×f, Gaussian noise σ = 3, JPEG q = 75. At severity 2 it is ×4, the same size as `lowres2`. Then the same whole-image restorers are applied, plus Real-ESRNet (the PSNR-trained Real-ESRGAN generator).
+
+**Runs:**
+- Scripts: `bash explore/r_lowres_tokens.sh`, analysis `python explore/r_analyze.py`.
+- MME-RealWorld OCR, n = 1000, policy `global`; every run finished with 0 errors.
+
+| condition | visual tokens (median) | acc | vs none |
+|---|---|---|---|
+| clean | 3528 | 88.7 | |
+| lowres ×2 (native) | 881 | 80.2 | |
+| lowres ×4, none | 226 | 67.8 | |
+| ×4 + nearest to original size | 3596 | 71.5 | +3.7 (+104/−67, p=0.006) |
+| ×4 + bicubic ×2 (size unknown) | 888 | 74.8 | +7.0 (+123/−53, p<1e-6) |
+| ×4 + bicubic to original size | 3558 | 75.9 | +8.1 |
+| ×4 + SwinIR (bicubic-trained) | 3530 | 77.5 | +9.7 |
+| ×4 + Real-ESRGAN | 3560 | 67.0 | −0.8 |
+| camera-like ×4, none | 226 | 65.2 | (−2.6 vs bicubic ×4, p=0.03) |
+| camera-like ×4 + bicubic | 3637 | **68.3** | +3.1 (+101/−70, p=0.02) |
+| camera-like ×4 + SwinIR | 3614 | 64.3 | −0.9 (p=0.56) |
+| camera-like ×4 + Real-ESRNet | 3604 | 63.2 | −2.0 (p=0.17) |
+| camera-like ×4 + Real-ESRGAN | 3560 | 62.6 | −2.6 (p=0.08) |
+
+**Token budget:**
+- More tokens alone help a little: nearest adds +3.7 with the full token count.
+- A smooth upsample helps more, even with 4× fewer tokens. Bicubic ×2 at 888 tokens gives 74.8.
+- Knowing the original size adds only +1.1 (bicubic to the original size vs bicubic ×2: +66/−55, p=0.36), so the oracle size in the global path is not what drives the gain.
+- With the same token count, bicubic ×2 is still 5.4 below native ×2 (p<1e-4). That is the information lost in the ×4 downsample.
+- A plausible reading: the vision encoder handles very small images and blocky pixel replication badly. A smooth ×2 puts the text back in a size range it reads well.
+  - I have not tested this mechanism directly.
+
+**The bicubic critique holds:**
+- On camera-like low resolution, bicubic still helps, but only +3.1 instead of +8.1.
+- SwinIR loses its edge entirely: it is −4.0 below bicubic (+52/−92, p=0.001).
+- The realistic-trained models (Real-ESRGAN, Real-ESRNet) do not help either: both are about 5 points below bicubic (p<1e-3).
+- The +1.6 of SwinIR over bicubic on synthetic ×4 came from the train/test match. It is not a property of learned SR on text.
+- Per subtask the pattern is the same. The largest losses with the learned models are on text_recog: SwinIR 64.5, ESRNet 65.0 and ESRGAN 62.5, vs bicubic 71.0.
+
+**Zoom drift** (`o0_ocr_zoom_drift.py`):
+- On camera-like ×4, the first zoom lands in the same place as on the clean image 64.4% of the time, more often than on bicubic ×4 (54.5%), yet accuracy is lower. So this degradation hurts reading more than it hurts localization.
+- No restorer moves the zoom much: 61–65%, against 71.5% for bicubic on synthetic ×4.
+
+**Verdict:**
+- For low-resolution text, the cheap whole-image bicubic upsample is the only restorer that helps on both kinds of low resolution, and it does not need the original size (×2 works).
+- The gain is smaller on realistic low resolution (+3) than our synthetic number (+8) suggested, so the synthetic number should be reported as optimistic.
+- Learned SR is either neutral or harmful on camera-like inputs.
+
+## D phase: new degradations, overexposure and haze (2026-12-15/16)
+The professor asked for more kinds of degradation, and 何義翔 is testing whether DeepEyes can *detect* seven types. Before that matters, we need to know how much each new type *hurts* text.
+
+**Implementation** (`src/degrade.py`; deterministic, severities 1–3):
+- `overexposure`: an exposure gain of 1.6 / 2.2 / 3.0 in linear light (gamma 2.2), then clipping.
+- `haze`: atmospheric scattering `I = J·t + A(1−t)` with A = 0.9 and a mean transmission of 0.7 / 0.5 / 0.3. A vertical gradient of ±0.15 stands in for depth.
+
+**Classical whole-image restorers** (`src/restorers.py`):
+- `expogamma`: a two-sided gamma that maps the mean to 0.45.
+- `dehaze_dcp`: the dark channel prior (He et al.) with a guided filter.
+
+**Runs:**
+- Script `bash explore/d_new_degradations.sh`. MME-RealWorld OCR, n = 1000, severity 2; every run finished with 0 errors.
+- The tables below come from `explore/o_analyze.py` and `explore/o0_ocr_zoom_drift.py`.
+
+| condition | acc | vs clean (88.7) | vs none | first zoom in the same place as clean |
+|---|---|---|---|---|
+| overexposure 2, none | 82.9 | −5.8 (+26/−84, p<1e-7) | | 73.9% |
+| overexposure 2 + global expogamma | 83.6 | −5.1 (p<1e-5) | +0.7 (+40/−33, p=0.48) | 73.1% |
+| haze 2, none | 87.3 | −1.4 (+16/−30, p=0.054) | | 83.9% |
+| haze 2 + global dehaze_dcp | 88.8 | +0.1 (+20/−19, p=1) | +1.5 (+33/−18, p=0.049) | 87.7% |
+
+- **Haze barely hurts text** (−1.4, borderline), even at a mean transmission of 0.5. Contrast drops, but the strokes stay intact.
+  - The dark channel prior brings accuracy back to the clean level (+1.5, p=0.049).
+  - This is a small gain on a small loss.
+- **Overexposure hurts more** (−5.8, p<1e-7). The clipped text on bright backgrounds is gone, and the zoom drifts a little (74% in the same place).
+  - A global gamma cannot bring back clipped pixels: +0.7, not significant.
+  - Like defocus, this is a degradation where the information is lost, not just hidden.
+- **Verdict:** at severity 2, neither new type is a strong test case for restoration on text.
+  - Haze is fixable, but it hardly hurts.
+  - Overexposure hurts, but a classical restorer cannot fix it.
+  - Severity 3 is queued (d2) to see whether haze ever hurts.
+- **For 何義翔's detection test:** among the new types, the ones worth detecting for text are those that both hurt and can be restored. On this evidence, that is none of the two at severity 2.
+
+## A: all-in-one restorers, a short survey (no runs, 2026-12-16)
+
+Question from the group chat: could one all-in-one model replace our per-degradation restorers (and the decision about which one to call)? The table lists what each model was trained on, according to its paper and repository. I have not run any of them; entries marked (not re-checked) are from memory of the paper and should be verified before we cite them.
+
+| model | venue | degradations in training | super-resolution? | public weights |
+|---|---|---|---|---|
+| AirNet | CVPR 2022 | noise, rain, haze | no | yes, official repo (not re-checked) |
+| PromptIR | NeurIPS 2023 | noise, rain, haze (3-task); + motion blur, low light (5-task) | no | yes (github.com/va1shn9v/PromptIR) |
+| InstructIR | ECCV 2024 | noise, rain, haze, motion blur, low light, general enhancement; steered by a text instruction | no | yes (github.com/mv-lab/InstructIR) |
+| DA-CLIP | ICLR 2024 | 10 types incl. motion blur, haze, JPEG, low light, noise, raindrop, rain, shadow, snow, inpainting (not re-checked) | no | yes (not re-checked); diffusion-based, so slow |
+| AdaIR | ICLR 2025 | noise, rain, haze, motion blur, low light | no | yes (github.com/c-yn/AdaIR) |
+| AutoDIR | 2024 (venue not re-checked) | several types incl. super-resolution; a CLIP-based quality module picks the degradation | yes | code listed; not checked |
+
+What this means for us:
+- None of the usual all-in-one models handles low resolution. For text, low resolution is the degradation that hurts most (88.7 → 67.8 at ×4). So an all-in-one model would still need a separate super-resolution step, or an image-size rule as in Experiment B.
+- Their training sets are natural photos: Rain100L, SOTS, BSD/WED for noise, GoPro, LOL. Like Real-ESRGAN, they may not preserve small text. We saw Real-ESRGAN invent letters (67.0 vs 75.9 for bicubic).
+- Several of them choose the restoration internally (prompt learning or a CLIP degradation embedding). That is the "who decides" question from Experiment B, answered inside the restorer instead of by DeepEyes. A fair test would compare one all-in-one model against our hybrid on the E5c / B3 mixed set.
+- Integration cost: none of them is in spandrel 0.4.2. Each one needs its repository code plus weights, in its own environment.
+
+Sources: the all-in-one survey (arXiv 2410.15067) and its list github.com/Harbinzzy/All-in-One-Image-Restoration-Survey; the PromptIR paper (arXiv 2306.13090); InstructIR (arXiv 2401.16468); AdaIR (arXiv 2403.14614); AutoDIR (arXiv 2310.10123).
+
+## R3 / D2: follow-ups on camera-like low resolution and on severity 3 (2026-12-16)
+- Script: `bash explore/r3_camera_like_followup.sh`. Analysis: `python explore/r_analyze.py`.
+- MME-RealWorld OCR, n = 1000; every run finished with 0 errors.
+- The bicubic caches were filled on the CPU, so vLLM kept serving.
+
+| condition | visual tokens | acc | paired test |
+|---|---|---|---|
+| camera-like ×4, none | 226 | 65.2 | |
+| camera-like ×4 + bicubic ×2 (size unknown) | 889 | 67.0 | +1.8 vs none (+92/−74, p=0.19) |
+| camera-like ×4 + bicubic to original size | 3637 | 68.3 | +1.3 vs bicubic ×2 (p=0.32) |
+| camera-like ×2, none | 882 | 77.6 | −2.6 vs synthetic ×2 (80.2, p=0.015) |
+| camera-like ×2 + bicubic to original size | 3530 | **81.9** | **+4.3** vs none (+91/−48, p=3e-4) |
+| overexposure 3 (gain 3.0), none | | 79.1 | −9.6 vs clean (+34/−130, p<1e-13) |
+| haze 3 (transmission 0.3), none | | 87.4 | −1.3 vs clean (+21/−34, p=0.10) |
+
+- **Camera-like ×4:**
+  - The ×2 bicubic without the original size is not significant on its own (+1.8).
+  - It is also not significantly below the full-size bicubic (+3.1).
+  - On realistic ×4 input, every upsampler gives only 2 to 3 points.
+- **Camera-like ×2, the milder and more realistic case:** whole-image bicubic gives a clear +4.3. It even ends above native synthetic ×2 (81.9 vs 80.2).
+  - So a cheap upsample of a mildly low-resolution image is the most reliable restoration we found for low-resolution text.
+- **Haze does not hurt text even at transmission 0.3** (−1.3, n.s.).
+- **Overexposure keeps getting worse with severity:** −5.8 at severity 2, −9.6 at severity 3. It is the strongest of the new degradations, and it is not restorable by a global mapping (D).
+- **Verdict:**
+  - For low resolution, the realistic recommendation is a whole-image bicubic upsample: about +3 to +4 on camera-like input.
+  - Learned super-resolution is not recommended.
+  - Among the new types, overexposure is the one that matters for text. It needs either a better restorer (local tone mapping, or an exposure-correction network) or to be reported as not restorable.

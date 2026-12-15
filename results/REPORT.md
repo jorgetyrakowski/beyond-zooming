@@ -92,6 +92,36 @@ Reproduction check (E0):
 
 - Very little: +1.5 to +2.0 even with a perfect crop, and nothing with a real restorer. The restored whole image already sends the zoom to the right place and gives a readable crop.
 
+### A5. Low resolution: restored information or token budget? Camera-like low resolution (R)
+Low resolution ×4 shrinks the input from about 3528 visual tokens (median) to 226. Whole-image restoration brings that number back up. Our synthetic low resolution is also bicubic, which is the exact degradation SwinIR-classical is trained on. To separate these effects, we ran two extra upsamplers and a camera-like low resolution (BSRGAN / Real-ESRGAN first order: Gaussian blur, area downsample, noise σ = 3, JPEG q = 75).
+
+| whole image | visual tokens | synthetic ×4 | camera-like ×4 |
+|---|---|---|---|
+| no restoration | 226 | 67.8 | 65.2 |
+| nearest to the original size | ~3600 | 71.5 (+3.7) | |
+| bicubic ×2, original size unknown | ~890 | 74.8 (+7.0) | 67.0 (+1.8, n.s.) |
+| bicubic to the original size | ~3600 | 75.9 (+8.1) | **68.3** (+3.1, p=0.02) |
+| SwinIR (bicubic-trained) | ~3600 | **77.5** (+9.7) | 64.3 (−0.9) |
+| Real-ESRGAN / Real-ESRNet | ~3600 | 67.0 / – | 62.6 / 63.2 |
+| *camera-like ×2: none → bicubic* | 882 → 3530 | | *77.6 → **81.9** (+4.3, p<1e-3)* |
+
+- **Token count alone explains about half of the bicubic gain.** Smooth interpolation matters more: ×2 with a quarter of the tokens gets almost all of it. Knowing the original size adds +1.1 (n.s.).
+- **On camera-like low resolution, bicubic is the only restorer that helps, and only +3.1.**
+  - SwinIR is 4.0 below bicubic (p=0.001).
+  - The realistic-trained GAN / PSNR models are about 5 below.
+  - The +8 to +10 measured on synthetic low resolution is therefore optimistic.
+- **At the milder camera-like ×2, bicubic gives +4.3 (p<1e-3).** This is the most reliable low-resolution gain we found.
+
+### A6. Two more degradations: overexposure and haze (D)
+| severity 2 | none | whole image, classical restorer |
+|---|---|---|
+| overexposure (gain 2.2, clipping) | 82.9 (−5.8 vs clean, p<1e-7) | 83.6 (two-sided gamma, n.s.) |
+| haze (transmission 0.5) | 87.3 (−1.4, p=0.054) | 88.8 (dark channel prior, +1.5, p=0.049) |
+
+- Haze barely hurts text, and the dark channel prior removes the small loss.
+- Overexposure hurts, but the clipped strokes cannot be recovered by any global mapping, the same situation as strong defocus.
+- At severity 3, haze still does not hurt (87.4, n.s.), while overexposure drops to 79.1 (−9.6).
+
 ### Answer for text
 Restoring the zoomed region helps only for motion-blurred text (+5.7, about 80% of its ceiling), and its ceiling is bounded by localization: +6 to +12 even with a perfect crop at the right place. Restoring the whole image with the same faithful restorer gives +10 (low resolution) and +18 to +20 (motion blur), and after that the crop has almost nothing left to gain. Strong defocus cannot be undone by any restorer we tried.
 
@@ -151,12 +181,14 @@ Restoring the zoomed region helps only for motion-blurred text (+5.7, about 80% 
 1. **Text (main focus).** Restoring the zoomed region helps only when the degradation can be inverted and the zoom lands in the right place. With a real restorer it works on motion-blurred text (+5.7, close to its ceiling), not on low resolution or defocus. Its ceiling, even with a perfect crop at the right place, is +6 to +12.
 2. **Restore-then-zoom is what works.** Restoring the whole image with the same restorer gives +10 (low resolution) and +20 (motion blur) on text, +2 to +21 on V*, and +4.9 on mixed degradations when rules pick the restorer (oracle level, no cost on clean images). Once the whole image is restored, restoring the crop adds nothing.
 3. **Degradation hurts mainly through grounding:** DeepEyes zooms into the wrong place (V*: 61% of errors; text: 40–45% of first zooms move). A restored crop arrives too late to fix that.
-4. **The restorer must be faithful, not generative.** On text, whole-image SwinIR gives +9.7 and bicubic +8.1, while Real-ESRGAN gives nothing because it invents strokes. Strong defocus cannot be undone, even with the exact kernel.
+4. **The restorer must be faithful, not generative.** On text, whole-image SwinIR gives +9.7 and bicubic +8.1, while Real-ESRGAN gives nothing because it invents strokes.
+   - Strong defocus and clipped overexposure cannot be undone, even with the exact kernel.
+   - On a camera-like low resolution, only bicubic still helps (+3.1 at ×4, +4.3 at ×2). Learned super-resolution, including models trained for realistic degradations, does not help, so the synthetic low-resolution gains are optimistic.
 5. **Who identifies the degradation** (the point the professor was most interested in): the LVLM cannot identify most degradations (only blur and low light). Rules identify them at 89–99%.
 6. Making the model itself decide (points 2 and 5) would need training (point 4, RL), so that the agent learns to trust restored evidence.
 
 ## Limitations
-- Degradations are synthetic, and on text a single severity (2) was tested. Real text images mix several degradations at milder levels.
+- Degradations are synthetic, and on text mostly a single severity (2) was tested. The camera-like low resolution (A5) is closer to real images, and it shrinks the gain from +8 to +3. Real text images mix several degradations at milder levels.
 - Only DeepEyes-7B was tested, zero-shot. Points 2 and 5 with a trained policy (point 4, RL) remain open.
 - On MME-RealWorld OCR the "right place" is a pseudo ground truth (where the model zooms on the clean image), since the benchmark has no boxes.
 - Text-specific super-resolution models (TSRN, TATT, TextDiff, PEAN) were not tried: they are trained on single-word crops of 16×64 px (TextZoom), while our zoom crops contain whole signs and documents.

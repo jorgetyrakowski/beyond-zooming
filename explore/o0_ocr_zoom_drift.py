@@ -61,7 +61,7 @@ def rows(recs, clean):
 def main():
     clean = load(CLEAN)
     files = sorted(f for f in glob.glob(os.path.join(ROOT, "results", "*", "mmerw_ocr__*.jsonl"))
-                   if os.path.abspath(f) != os.path.abspath(CLEAN))
+                   if os.path.abspath(f) != os.path.abspath(CLEAN) and f.split(os.sep)[-2] != "smoke")
     print("pseudo-GT = first zoom box of the clean run; 'same place' = the box covers >= 50% of the clean box")
     print(f"{'condition':58s} {'n':>5s} {'acc':>5s} {'IoU':>5s} {'same':>6s} {'acc|same':>8s} {'acc|moved':>9s}")
     for f in files:

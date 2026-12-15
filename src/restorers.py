@@ -8,6 +8,7 @@ import math
 import os
 import urllib.request
 
+import cv2
 import numpy as np
 import torch
 import torch.nn as nn
@@ -276,6 +277,48 @@ def autogamma(img, target=0.45):
     return Image.fromarray((np.power(a, g) * 255).round().clip(0, 255).astype(np.uint8))
 
 
+def nearest(img):
+    """Token-budget control: as many pixels as `bicubic`, but no interpolation (pixel replication)."""
+    s = sr_scale(img)
+    w, h = img.size
+    return img.resize((round(w * s), round(h * s)), Image.NEAREST)
+
+
+def bicubic_x2(img):
+    """Upscale x2 without knowing the original size (deployable; `global` keeps this size, see KEEP_SIZE)."""
+    return img.resize((img.width * 2, img.height * 2), Image.BICUBIC)
+
+
+def expogamma(img, target=0.45):
+    """Classical exposure correction, two-sided: gamma so that mean luminance -> target."""
+    a = np.asarray(img).astype(np.float32) / 255.0
+    m = float(a.mean())
+    if m <= 1e-4 or m >= 1 - 1e-4:
+        return img
+    g = math.log(target) / math.log(m)
+    return Image.fromarray((np.power(a, g) * 255).round().clip(0, 255).astype(np.uint8))
+
+
+def dehaze_dcp(img, patch=15, omega=0.95, t0=0.1):
+    """Dark channel prior dehazing (He, Sun, Tang, CVPR 2009), with a guided filter to refine the transmission."""
+    a = np.asarray(img).astype(np.float32) / 255.0
+    k = cv2.getStructuringElement(cv2.MORPH_RECT, (patch, patch))
+    dark = cv2.erode(a.min(axis=2), k)
+    n = max(1, dark.size // 1000)  # airlight: brightest pixels among the 0.1% haziest
+    idx = np.argpartition(dark.ravel(), -n)[-n:]
+    A = a.reshape(-1, 3)[idx].max(axis=0).clip(0.1, 1.0)
+    t = 1.0 - omega * cv2.erode((a / A).min(axis=2), k)
+    gray = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+    r, eps = 4 * patch, 1e-3  # guided filter (He et al. 2010), box-filter form
+    mI, mp = cv2.blur(gray, (r, r)), cv2.blur(t, (r, r))
+    cov, var = cv2.blur(gray * t, (r, r)) - mI * mp, cv2.blur(gray * gray, (r, r)) - mI * mI
+    aa = cov / (var + eps)
+    bb = mp - aa * mI
+    t = cv2.blur(aa, (r, r)) * gray + cv2.blur(bb, (r, r))
+    J = (a - A) / np.maximum(t, t0)[:, :, None] + A
+    return Image.fromarray((np.clip(J, 0, 1) * 255).round().astype(np.uint8))
+
+
 def autocontrast(img):
     return ImageOps.autocontrast(img, cutoff=0.5)
 
@@ -283,6 +326,10 @@ def autocontrast(img):
 TOOLS = {
     "identity": identity,
     "bicubic": bicubic,                              # control for the number of visual tokens
+    "nearest": nearest,                              # R: token budget without interpolation
+    "bicubic_x2": bicubic_x2,                        # R: x2 without the original size (kept, see KEEP_SIZE)
+    "expogamma": expogamma,                          # D: overexposure
+    "dehaze_dcp": dehaze_dcp,                        # D: haze
     "sr_esrgan": _sr("RealESRGAN_x4plus.pth"),       # SR (GAN) -- also the blind "generalist"
     "sr_esrnet": _sr("RealESRNet_x4plus.pth"),       # SR (PSNR-oriented, less hallucination)
     "deblur_motion": _one2one("motion_deblurring.pth"),
@@ -305,6 +352,8 @@ FAMILY_TOOL = {
     "lowlight": "lowlight_zerodce",
     "jpeg": "dejpeg_fbcnn",
     "clean": "identity",
+    "overexposure": "expogamma",
+    "haze": "dehaze_dcp",
 }
 # the typed tool's argument values -> family
 TYPED_ARG_FAMILY = {"low_resolution": "lowres", "blur": "blur", "noise": "noise",
@@ -323,6 +372,14 @@ def _to_cpu():
 
 
 NEEDS_KERNEL = {"deblur_dpir"}
+KEEP_SIZE = {"bicubic_x2"}  # whole-image tools whose output is NOT resized back to the original size
+
+
+def fit_to(img, size, tool):
+    """Final resize of a whole-image restoration to the original (clean) size, as in the global baseline."""
+    if tool in KEEP_SIZE or img.size == size:
+        return img
+    return img.resize(size, Image.NEAREST if tool == "nearest" else Image.LANCZOS)
 
 
 def apply(name, img, whole_image=False, kernel=None):

@@ -88,3 +88,34 @@ def test_gauss_kernel_matches_cv2():
 def test_map_box_and_box_map():
     assert agent.map_box((10, 20, 30, 40), (100, 100), (400, 200)) == (40, 40, 120, 80)
     assert agent.map_box((0, 0, 100, 100), (100, 100), (100, 100)) == (0, 0, 100, 100)
+
+
+def test_new_degradations_rd_phase():
+    """R/D phase: lowres_real, overexposure, haze are deterministic and in range; E5c mixed draws unchanged."""
+    img = _photo(400, 300)
+    for d in ("lowres_real", "overexposure", "haze"):
+        for s in (1, 2, 3):
+            a = np.asarray(degrade.apply(img, d, s, key="x"))
+            assert (a == np.asarray(degrade.apply(img, d, s, key="x"))).all(), d
+            assert a.dtype == np.uint8
+    assert degrade.apply(img, "lowres_real", 2, key="x").size == (100, 75)
+    assert np.asarray(degrade.apply(img, "overexposure", 2)).mean() > np.asarray(img).mean()
+    hz = np.asarray(degrade.apply(img, "haze", 2)).astype(float)
+    assert hz.std() < np.asarray(img).astype(float).std()          # haze lowers contrast
+    assert degrade.MIXED_TYPES == ["clean", "lowres", "gauss_blur", "motion_blur", "noise", "lowlight", "jpeg"]
+    assert degrade.DEGRADATIONS == ["lowres", "gauss_blur", "motion_blur", "noise", "lowlight", "jpeg"]
+
+
+def test_fit_to_and_token_tools():
+    from src import restorers
+    small = degrade.apply(_photo(400, 300), "lowres", 2)            # 100 x 75
+    restorers._cap = restorers.GLOBAL_CAP
+    nn = restorers.TOOLS["nearest"](small)
+    assert nn.size == (400, 300) and restorers.fit_to(nn, (400, 300), "nearest").size == (400, 300)
+    assert set(np.unique(np.asarray(nn))) <= set(np.unique(np.asarray(small)))   # pixel replication only
+    x2 = restorers.TOOLS["bicubic_x2"](small)
+    assert restorers.fit_to(x2, (400, 300), "bicubic_x2").size == (200, 150)      # KEEP_SIZE
+    assert restorers.fit_to(x2, (400, 300), "bicubic").size == (400, 300)
+    hz = degrade.apply(_photo(400, 300), "haze", 3)
+    out = np.asarray(restorers.TOOLS["dehaze_dcp"](hz)).astype(float)
+    assert out.std() > np.asarray(hz).astype(float).std()                       # contrast comes back
