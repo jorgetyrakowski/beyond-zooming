@@ -719,3 +719,57 @@ Split by whether the perfect-crop run's first zoom landed where the clean run zo
   - **Why it works here but not on motion blur 1.** The model's 47%/53% miss rates are similar, but the defocus images it misses are only mildly hurt and not helped by restoration. Its visibility judgement lines up with recoverability here.
   - **DPIR.** The true-kernel oracle is no upper bound for OCR accuracy: best PSNR (+3.1 dB), zero accuracy gain.
   - **Remaining gap.** Clean images: 88.7. The best policy on defocus-1: 81.0. About 7.5 points of defocus damage remain unrecoverable by any restorer tried.
+
+### Q1: the base model without zooming (whole-image restoration matters more than zooming; the two overlap, mostly on blur)
+- **What.**
+  - Model: Qwen2.5-VL-7B-Instruct, DeepEyes' base model before RL.
+  - Mode: `--agent plain`, served as `qwen`. One greedy single-turn answer with no system prompt and no tools or zoom. Prompt = `QUESTION_TMPL` + "Answer with the option's letter from the given choices directly."
+  - Inputs: the same images and whole-image restorations as the DeepEyes runs, read from `data/cache/global`.
+  - DeepEyes counterparts reused, not re-run: e1 clean / lowres2 / motion_blur2 none, e2 lowres2 bicubic, o2 lowres2 sr_swinir, o2 motion_blur2 deblur_motion, b1 clean deblur_motion.
+- **Why.** Every result so far is on DeepEyes, which zooms. Two open questions:
+  - Is whole-image restoration specific to the zooming agent?
+  - Do zooming and restoration recover the same thing (overlap) or different things (complementary)?
+
+  If restoration helps the base model more than DeepEyes, zooming already recovers part of what restoration recovers.
+- **Commands.**
+  - Queue: `explore/q1_base_model.sh` (queue `queues/q1.txt`), launched with `bash scripts/launch.sh mai-queue 7G SERVE_MODEL=qwen bash scripts/queue.sh queues/q1.txt`. `queue.sh` now honours `SERVE_MODEL`.
+  - Analysis: `python explore/q1_analyze.py --write` (→ `results/q1/summary.md`).
+  - Runs: 7 × n=1000, 0 errors, 0% unparsed. The base model answers with one letter (2 completion tokens).
+- **Accuracy** (paired by question; McNemar = DeepEyes vs base, + = only DeepEyes right):
+
+| degradation / whole-image restorer | base, no zoom | DeepEyes | DeepEyes − base | McNemar |
+|---|---|---|---|---|
+| clean / none | 88.4 [86.4, 90.3] | 88.7 | +0.3 | +26/−23, p=0.78 |
+| clean / deblur_motion | 88.1 | 87.8 | −0.3 | +28/−31, p=0.79 |
+| lowres2 / none | 61.4 [58.5, 64.3] | 67.8 | **+6.4** | +117/−53, p=1e-6 |
+| lowres2 / bicubic | 71.7 | 75.9 | +4.2 | +89/−47, p=4e-4 |
+| lowres2 / sr_swinir | 74.0 [71.3, 76.7] | 77.5 | +3.5 | +75/−40, p=0.001 |
+| motion_blur2 / none | 45.5 [42.5, 48.4] | 59.5 | **+14.0** | +198/−58, p=5e-19 |
+| motion_blur2 / deblur_motion | 75.1 [72.5, 77.6] | 78.0 | +2.9 | +69/−40, p=0.007 |
+
+- **Gain from whole-image restoration, per model.** "Difference" = base gain − DeepEyes gain, with a paired bootstrap 95% CI:
+
+| degradation | restorer | base gain | DeepEyes gain | difference |
+|---|---|---|---|---|
+| lowres2 | bicubic | +10.3 (+152/−49) | +8.1 (+135/−54) | +2.2 [−0.7, +5.0] |
+| lowres2 | sr_swinir | +12.6 (+168/−42) | +9.7 (+142/−45) | +2.9 [+0.1, +5.8] |
+| motion_blur2 | deblur_motion | **+29.6** (+327/−31) | +18.5 (+234/−49) | **+11.1** [+7.9, +14.5] |
+| clean | deblur_motion | −0.3 (+7/−10, p=0.63) | −0.9 (+8/−17, p=0.11) | +0.6 [−0.6, +1.8] |
+
+- **Restore only vs zoom only** (base + restoration vs DeepEyes without restoration):
+  - lowres2, SwinIR: 74.0 vs 67.8, +138/−76, p=3e-5.
+  - lowres2, bicubic: 71.7 vs 67.8, p=0.01.
+  - motion_blur2: 75.1 vs 59.5, +231/−75, p=1e-19.
+- **Bicubic vs SwinIR.**
+  - Base model: SwinIR +2.3 (+62/−39, p=0.03). DeepEyes: +1.6 (p=0.12).
+  - Most of the low-resolution gain (+10.3 of +12.6 for the base model) comes from giving the model more pixels, i.e. visual tokens (539 → 5943 prompt tokens). SwinIR adds a small extra on top.
+- **Cost.** The base model uses about 5.9k prompt tokens per question. DeepEyes uses about 12.8k over its turns, with 1.0 zoom calls per question.
+- **Verdict.**
+  - **On clean OCR, zooming adds nothing.** The base model ties DeepEyes (88.4 vs 88.7, p=0.78) at less than half the prompt tokens. DeepEyes' advantage on this benchmark appears only on degraded images.
+  - **Zooming partly compensates for degradation.** It adds +6.4 on lowres2 and +14.0 on motion_blur2.
+  - **Whole-image restoration is the bigger lever.** Restoration without zooming beats zooming without restoration on both degradations: by 6.2 on lowres2 and 15.6 on motion_blur2. It is not specific to the zooming agent.
+  - **The two overlap, mostly on blur.**
+    - Motion blur: restoration helps the base model 11 points more than DeepEyes (CI excludes 0). Zooming already recovers much of what deblurring recovers, and after deblurring only 2.9 points of zoom benefit remain.
+    - Low resolution: the overlap is small (+2.9, CI just above 0), and zooming keeps a 3.5-point benefit after SwinIR.
+  - **They remain complementary.** DeepEyes + restoration is the best cell in every degraded condition (77.5, 78.0).
+  - **False alarms are cheap for both models.** Deblurring clean images: −0.3 and −0.9, both n.s.
