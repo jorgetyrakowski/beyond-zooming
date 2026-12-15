@@ -41,6 +41,10 @@ USER_PROMPT_RESTORE = "\nThink first, call **image_zoom_in_tool** or **image_res
 
 QUESTION_TMPL = "Question: {question}\nOptions: {options}\n"
 
+# Plain single-turn answer (--agent plain): no system prompt, no tools, no zoom. For base models such as
+# Qwen2.5-VL-7B-Instruct; the DeepEyes prompts above are not used on this path.
+PLAIN_SUFFIX = "Answer with the option's letter from the given choices directly."
+
 ABC = "ABCDEFGH"
 
 

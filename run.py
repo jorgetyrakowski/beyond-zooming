@@ -46,6 +46,8 @@ def cond_name(a):
         pol += "-both"
     if a.policy == "probe":
         pol += f"-{a.probe_region}"
+    if getattr(a, "agent", "deepeyes") != "deepeyes":
+        pol += f"+{a.agent}"
     return f"{a.bench}__{deg}__{pol}"
 
 
@@ -191,6 +193,8 @@ def build_parser():
     p.add_argument("--probe_region", default="full", choices=["full", "target"])
     p.add_argument("--decide_prompt", default="yn", choices=list(agent.DECIDE_VARIANTS),
                    help="stage-1 decision prompt for self_global / decide")
+    p.add_argument("--agent", default="deepeyes", choices=["deepeyes", "plain"],
+                   help="plain: single-turn answer, no system prompt, no tools (base models)")
     p.add_argument("--max_turns", type=int, default=10)
     p.add_argument("--max_tokens", type=int, default=4096)
     p.add_argument("--keep_images", action="store_true")

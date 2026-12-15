@@ -243,3 +243,39 @@ def test_hybrid_global_args_and_name():
     # --sr_tool does not enter the names of other policies
     a = _args("--bench", "mmerw_ocr", "--policy", "self_global", "--tool", "deblur_motion", "--sr_tool", "sr_swinir")
     assert run.cond_name(a) == "mmerw_ocr__clean__self_global-yn-deblur_motion"
+
+
+def test_plain_agent_name_and_episode(tmp_path):
+    """--agent plain: new names get a '+plain' suffix, default names are unchanged; one single-turn call with
+    no system prompt and no tools, on the whole image."""
+    import asyncio
+    from types import SimpleNamespace
+    import run
+    a = _args("--bench", "mmerw_ocr", "--degradation", "lowres", "--severity", "2", "--policy", "global",
+              "--tool", "bicubic", "--agent", "plain")
+    assert run.cond_name(a) == "mmerw_ocr__lowres2__global-bicubic+plain"
+    assert run.cond_name(_args("--bench", "mmerw_ocr", "--policy", "none", "--agent", "plain")) == \
+        "mmerw_ocr__clean__none+plain"
+    assert run.cond_name(_args("--bench", "mmerw_ocr", "--policy", "none", "--agent", "deepeyes")) == \
+        "mmerw_ocr__clean__none"
+
+    calls = []
+
+    class Completions:
+        async def create(self, **kw):
+            calls.append(kw)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="B"))],
+                                   usage=SimpleNamespace(prompt_tokens=100, completion_tokens=1))
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+    img = tmp_path / "x.png"
+    Image.new("RGB", (300, 200), "white").save(img)
+    s = SimpleNamespace(id="t/1", image_path=str(img), question="What is it?", options=["cat", "dog"])
+    cfg = _args("--policy", "none", "--agent", "plain")
+    log = asyncio.run(agent.Episode(client, "qwen", s, cfg, str(tmp_path / "wd")).run())
+    assert len(calls) == 1 and log["status"] == "success" and log["pred"] == "B" and log["tool_calls"] == []
+    msgs = calls[0]["messages"]
+    assert len(msgs) == 1 and msgs[0]["role"] == "user" and calls[0]["temperature"] == 0.0
+    text = msgs[0]["content"][1]["text"]
+    assert "image_zoom_in_tool" not in text and text.endswith(agent.prompts.PLAIN_SUFFIX)
+    assert scoring.extract_choice(log["pred"], s.options) == "B"

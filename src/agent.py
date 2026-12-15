@@ -25,6 +25,10 @@ Policies (cfg.policy):
   clean_crop      upper bound for crop restoration: every zoom crop is replaced by the same region of the
                   CLEAN image at its original resolution (a perfect restorer)
 
+Agent (cfg.agent): `deepeyes` (default) = the multi-turn zoom loop below; `plain` = one greedy single-turn answer
+with no system prompt and no tools (no zoom), for base models (Qwen2.5-VL-7B-Instruct). The whole-image part of
+the policy (global, rule_global, self_global, hybrid_global) runs unchanged before either agent.
+
 Orthogonal options (OCR phase):
   cfg.crop_tool   restore every zoom crop with this tool on top of the policy (typically `global`): the crop is
                   taken from the DEGRADED image (the original evidence) at the zoomed region, while the model
@@ -301,6 +305,8 @@ class Episode:
         self.log["input_size"] = full.size
         self.log["model_input_size"] = model_img.size
 
+        if getattr(cfg, "agent", "deepeyes") == "plain":
+            return await self._plain(model_img, t_start)
         mode = {"prompt_generic": "restore_generic", "prompt_typed": "restore_typed",
                 "placebo": "placebo"}.get(cfg.policy, "zoom")
         system, user_suffix, resp_suffix = prompts.build(mode)
@@ -343,6 +349,31 @@ class Episode:
         pred = ans[-1].strip() if ans else text.strip()[-300:]
         self.log.update(status=status, pred=pred, has_answer=bool(ans), time=time.time() - t_start)
         if not cfg.keep_images:
+            shutil.rmtree(self.dir, ignore_errors=True)
+        return self.log
+
+
+    async def _plain(self, model_img, t_start):
+        """--agent plain: one greedy single-turn answer on the (possibly restored) whole image, no tools."""
+        s = self.s
+        q = prompts.QUESTION_TMPL.format(question=s.question, options=prompts.format_options(s.options)) + \
+            prompts.PLAIN_SUFFIX
+        messages = [{"role": "user", "content": [self._save(model_img), {"type": "text", "text": q}]}]
+        text, status = "", "success"
+        try:
+            t0 = time.time()
+            resp = await self.client.chat.completions.create(model=self.model, messages=messages, temperature=0.0,
+                                                             max_tokens=min(self.cfg.max_tokens, 256))
+            self.log["llm_time"] += time.time() - t0
+            self.log["prompt_tokens"] += resp.usage.prompt_tokens
+            self.log["completion_tokens"] += resp.usage.completion_tokens
+            text = resp.choices[0].message.content or ""
+            self.log["assistant"].append(text)
+        except Exception as e:
+            status = f"error: {type(e).__name__}: {str(e)[:300]}"
+        self.log.update(status=status, pred=text.strip()[-300:], has_answer=bool(text.strip()),
+                        time=time.time() - t_start)
+        if not self.cfg.keep_images:
             shutil.rmtree(self.dir, ignore_errors=True)
         return self.log
 
