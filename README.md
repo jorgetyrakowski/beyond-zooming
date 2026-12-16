@@ -171,7 +171,7 @@ Our reading of the results so far, to discuss with the team:
 ## Repository guide
 Reading order:
 1. this README;
-2. [`results/REPORT.md`](results/REPORT.md), the short report with every table;
+2. [`results/REPORT.md`](results/REPORT.md), the short report with every table (as PDF: [`results/report.pdf`](results/report.pdf), [中文](results/report_zh.pdf));
 3. [`results/JOURNAL.md`](results/JOURNAL.md), every experiment with its script, result files and verdict;
 4. [`results/summary.md`](results/summary.md), every E condition with its 95% CI;
 5. [`results/b2/report.pdf`](results/b2/report.pdf) ([中文](results/b2/report_zh.pdf)), the Experiment B report (B1–B3, both severities).
