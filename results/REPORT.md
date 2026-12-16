@@ -1,6 +1,6 @@
 # Beyond Zooming: progress report
 
-MAI final project, team 11. Every number below links back to an entry in [`JOURNAL.md`](JOURNAL.md) (scripts, result files, verdicts) and to [`summary.md`](summary.md) (every condition of the E experiments).
+MAI final project, team 11. Last updated 2026-12-16 (added Parts C and D: experiments B1–B3, D1, Q1). Every number below links back to an entry in [`JOURNAL.md`](JOURNAL.md) (scripts, result files, verdicts) and to [`summary.md`](summary.md) (every condition of the E experiments).
 
 ## Question
 [DeepEyes](https://github.com/Visual-Agent/DeepEyes) (Qwen2.5-VL-7B trained with RL to call an `image_zoom_in_tool`) "thinks with images" by zooming into the region that answers the question. Our proposal is to go **beyond zooming**: when the image is degraded, restore the zoomed region (super-resolution, deblurring, ...) before the model looks at it.
@@ -147,17 +147,95 @@ Restoring the zoomed region helps only for motion-blurred text (+5.7, about 80% 
 - **The model names the degradation through the prompt:** 68.1, the worst option.
 - **The same matched restorers applied only to the zoom crop:** 70.2 (−0.5, p=0.69). Where the restoration is applied matters more than which restorer is used.
 
+## Part C. Who decides whether to restore the whole image? (Experiments B1–B3, D1)
+Whole-image restoration works (Part A), but until now it was either always on or chosen by hand-made rules. These experiments let the model itself decide, **without touching the DeepEyes prompt** (E4: any prompt change costs 1–4 points):
+1. **Stage 1, decision.** A separate single-turn query on the whole image, as the model would see it: "Is this image too blurry to read its text reliably?" (yes / no, options shuffled per question, greedy).
+2. **Stage 2, answer.** The unchanged DeepEyes episode, on the restored image if stage 1 said yes, otherwise on the original.
+
+Every OCR question is scored as clean and as degraded, so both kinds of mistake count: false alarms (restoring a clean image) and misses (not restoring a degraded one). Policy accuracies are composed from full runs of every (version, restorer) cell; live two-stage runs matched the composed numbers within vLLM noise (B1: 82.7 live; B3: 80.6 live vs 80.3 composed).
+
+### C1. Motion blur alone (B1, severity 2, n=2000)
+- The model restores **92.3%** of blurred images and **1.2%** of clean ones.
+- Self-decision: 82.7, vs oracle 83.4 (p=0.11) and never restore 74.1.
+- Always deblurring is just as accurate (82.9): Restormer barely hurts clean images (88.7 → 87.8, n.s.). Deciding saves GPU time, not accuracy.
+- Balanced decision accuracy: 95.5%.
+
+### C2. Low resolution alone (B2, ×4)
+- The model cannot see it: it asks to restore only 1–5% of low-resolution images, at chance. Qwen2.5-VL reads the image at its native size, so a downscaled image is small but sharp.
+- A question-aware prompt follows question difficulty, not resolution.
+- A free size rule (short side < 800 px → bicubic) does the job with no model call.
+- At ×8, with the stage-1 image enlarged to 2048 px, the model does notice (49%), but by then restoration no longer helps.
+
+### C3. Mixed text set (B3: clean + low resolution + motion blur, n=3000 per severity)
+
+| policy | severity 2 (low res ×4, blur 2) | GPU-h | severity 1 (low res ×2, blur 1) | GPU-h |
+|---|---|---|---|---|
+| never restore | 72.0 | 0 | 79.9 | 0 |
+| always bicubic | 74.3 | 0.2 | 81.6 | 0.2 |
+| size rule only | 74.7 | 0 | 81.2 | 0 |
+| image rules (E3) → bicubic / deblur | 78.1 | 2.6 | 83.0 | 2.0 |
+| model only (yes → deblur) | 77.7 | 2.7 | 83.4 | 1.6 |
+| **hybrid: size rule → bicubic, else the model decides** | **80.3** (live 80.6) | 2.7 | 84.8 | 1.6 |
+| always deblur (Restormer) | 80.6 | 5.8 | **86.3** | 6.3 |
+| oracle | 80.9 | 2.9 | 86.7 | 2.9 |
+
+![Who decides, two severities](figures/b3_severity.png)
+
+- **Severity 2:** the hybrid reaches the oracle (live 80.6 vs 80.9, p=0.54) with half the GPU time of always deblurring. It beats the model alone by 3.0 and the E3 rules by 2.5.
+- **Severity 1:** the model flags only 53% of the blur-1 images, and the ones it misses are still worth +10 when deblurred (77 → 87). The hybrid falls 1.5 points below always deblur (p=3e-4); always deblur ties the oracle.
+
+### C4. Mild defocus (D1, σ 1.5)
+- Recoverable, but only partly: Restormer gives 78.1 → 81.2 (+3.1, p=0.003; clean 88.7). The motion-blur Restormer is as good as the defocus one.
+- DPIR with the true kernel gives 78.0 despite the best PSNR (+3.1 dB): pixel fidelity is not readability.
+- The model flags 44% of the defocused images. The ones it misses gain nothing from restoration, so here its decision ties always deblur (84.5 vs 84.4 on clean + defocus 1) while restoring only 23% of the images.
+
+### Answer for who decides
+The model judges whether a defect is **visible**, not whether restoring it **pays off**.
+- That is good enough for strong motion blur and for mild defocus.
+- It is not good enough for mild motion blur (the misses are still fixable) or for low resolution (invisible to it), where a free size rule fills in.
+- When restoration is cheap and faithful, restoring every image is the safe default. The hybrid buys back about half the GPU time when degradations are strong.
+
+## Part D. Is any of this specific to DeepEyes? The base model without zooming (Q1)
+DeepEyes' base model, Qwen2.5-VL-7B-Instruct (before RL), answers each question in one greedy turn: no system prompt, no tools, no zoom. It sees exactly the same degraded and restored images. Every run has n=1000, 0 errors, and answers are always parseable.
+
+| OCR condition / whole-image restorer | base model, no zoom | DeepEyes, zooms | DeepEyes − base (McNemar) |
+|---|---|---|---|
+| clean | 88.4 | 88.7 | +0.3 (p=0.78) |
+| clean, deblurred anyway | 88.1 | 87.8 | −0.3 (p=0.79) |
+| low res ×4 | 61.4 | 67.8 | **+6.4** (p=1e-6) |
+| low res ×4, bicubic | 71.7 | 75.9 | +4.2 (p=4e-4) |
+| low res ×4, SwinIR | 74.0 | 77.5 | +3.5 (p=0.001) |
+| motion blur 2 | 45.5 | 59.5 | **+14.0** (p=5e-19) |
+| motion blur 2, Restormer | 75.1 | 78.0 | +2.9 (p=0.007) |
+
+Gain from whole-image restoration for each model. "Difference" is the paired bootstrap 95% CI of the base-model gain minus the DeepEyes gain:
+
+| degradation, restorer | base-model gain | DeepEyes gain | difference |
+|---|---|---|---|
+| low res ×4, SwinIR | +12.6 | +9.7 | +2.9 [+0.1, +5.8] |
+| motion blur 2, Restormer | **+29.6** | +18.5 | **+11.1** [+7.9, +14.5] |
+| clean, Restormer (false alarm) | −0.3 | −0.9 | +0.6 [−0.6, +1.8] |
+
+- **On clean OCR, zooming adds nothing.** The base model ties DeepEyes with less than half the prompt tokens (5.9k vs 12.8k).
+- **Zooming partly compensates for degradation:** +6.4 on low resolution, +14.0 on motion blur.
+- **Whole-image restoration is the bigger lever, and it is not tied to the agent.** The base model with restoration beats DeepEyes without it by 6.2 (low resolution) and 15.6 (motion blur).
+- **The two overlap, mostly on blur.** Deblurring helps the base model 11 points more than DeepEyes, so zooming already recovers much of what deblurring recovers.
+- **They remain complementary.** DeepEyes with restoration is the best cell under every degradation.
+- **Low resolution is mostly about pixels.** Plain bicubic upsampling gives the base model +10.3 of SwinIR's +12.6 (539 → 5943 prompt tokens).
+
 ## Conclusions
 1. **Text (main focus).** Restoring the zoomed region helps only when the degradation can be inverted and the zoom lands in the right place. With a real restorer it works on motion-blurred text (+5.7, close to its ceiling), not on low resolution or defocus. Its ceiling, even with a perfect crop at the right place, is +6 to +12.
 2. **Restore-then-zoom is what works.** Restoring the whole image with the same restorer gives +10 (low resolution) and +20 (motion blur) on text, +2 to +21 on V*, and +4.9 on mixed degradations when rules pick the restorer (oracle level, no cost on clean images). Once the whole image is restored, restoring the crop adds nothing.
 3. **Degradation hurts mainly through grounding:** DeepEyes zooms into the wrong place (V*: 61% of errors; text: 40–45% of first zooms move). A restored crop arrives too late to fix that.
 4. **The restorer must be faithful, not generative.** On text, whole-image SwinIR gives +9.7 and bicubic +8.1, while Real-ESRGAN gives nothing because it invents strokes. Strong defocus cannot be undone, even with the exact kernel.
 5. **Who identifies the degradation** (the point the professor was most interested in): the LVLM cannot identify most degradations (only blur and low light). Rules identify them at 89–99%.
-6. Making the model itself decide (points 2 and 5) would need training (point 4, RL), so that the agent learns to trust restored evidence.
+6. **The model can decide, if asked separately (Part C).** A separate yes/no query, outside the DeepEyes prompt, spots strong motion blur (92%, 1% false alarms) but not low resolution. Paired with a free size rule (the hybrid), it reaches the oracle on a mixed text set at half the GPU time of always restoring. At mild severity its threshold is too strict, and restoring every image is better. Making the model decide *inside* its episode (points 2 and 5) would still need training (point 4, RL).
+7. **Restoration is not DeepEyes-specific (Part D).** The base model without zooming gains even more from whole-image restoration (+29.6 on motion blur vs +18.5 for DeepEyes): zooming and restoration overlap. They are still complementary, since zoom plus restoration is the best combination everywhere. On clean OCR, zooming itself gives nothing.
 
 ## Limitations
-- Degradations are synthetic, and on text a single severity (2) was tested. Real text images mix several degradations at milder levels.
-- Only DeepEyes-7B was tested, zero-shot. Points 2 and 5 with a trained policy (point 4, RL) remain open.
+- Degradations are synthetic. Text was tested at severity 2 everywhere, and at severity 1 for whole-image restoration (B3, D1). Real text images mix several degradations.
+- DeepEyes-7B was tested zero-shot; the only other model is its own base model (Q1), queried with a different, single-turn prompt. The Q1 difference therefore mixes zooming, RL training and the prompt. Points 2 and 5 with a trained policy (point 4, RL) remain open.
+- Experiment B uses one restorer per degradation (Restormer for blur, bicubic for low resolution) and policies composed from full runs; the live two-stage runs we did were within vLLM noise of the composed numbers.
 - On MME-RealWorld OCR the "right place" is a pseudo ground truth (where the model zooms on the clean image), since the benchmark has no boxes.
 - Text-specific super-resolution models (TSRN, TATT, TextDiff, PEAN) were not tried: they are trained on single-word crops of 16×64 px (TextZoom), while our zoom crops contain whole signs and documents.
 - The E3–E5 policy comparisons were run on V* only (191 questions; E5c pooled over 3 draws, n=573).

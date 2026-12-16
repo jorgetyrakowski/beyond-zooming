@@ -11,6 +11,7 @@ MAI final project, team 11. Progress page for the team.
 2. **The reason is where the model zooms.** Under degradation, only 55–60% of the zooms land on the text the model reads in the clean image. Even a perfect crop at the right place gives at most +6 to +12.
 3. **Restoring the whole image before the episode works much better:** +9.7 for low resolution and +20 for motion blur, with the same restorers. Once the whole image is restored, restoring the crop adds almost nothing.
 4. **Who decides whether to restore the whole image? (B1–B3, D1)** In a separate first query, DeepEyes itself spots strong motion blur (92% of blurred images, 1% false alarms), but not low resolution (2%); a free image-size rule covers that. Together (the *hybrid*) they reach the oracle on a mixed text set (80.6 vs 80.9) with half the GPU time of always restoring. At a milder severity the model misses half of the blurred images, and restoring every image becomes the best policy.
+5. **It is not specific to DeepEyes (Q1).** Its base model Qwen2.5-VL-7B, answering in one turn without zooming, ties DeepEyes on clean OCR (88.4 vs 88.7) and gains even more from whole-image restoration (motion blur 45.5 → 75.1, +29.6, vs +18.5 for DeepEyes). Zooming and restoration overlap, mostly on blur, but zoom + restoration is still the best combination.
 
 ## Status
 
@@ -23,6 +24,7 @@ MAI final project, team 11. Progress page for the team.
 | Plan point 3: rule-based trigger | done: 99% correct on whole images |
 | Plan point 5: mixed degradations, and who identifies them | done: rules plus whole-image restoration +4.9; the model cannot identify most degradations |
 | **Experiment B: the model decides whether to restore the whole image** | done: motion blur (B1), low resolution (B2), mixed text set (B3), at two severities |
+| Base model without zooming (Q1) | done: clean, low resolution ×4 and motion blur 2, with and without whole-image restoration |
 | Plan point 4: RL fine-tuning | not done (out of scope for the compute we have) |
 | Text at a milder severity, closer to "hard to read" (O5) | done for whole-image restoration: low resolution ×2 and motion blur 1 (B3 at severity 1), defocus 1 (D1) |
 | Real low-quality text images instead of synthetic degradations | not done |
@@ -116,6 +118,20 @@ Policies are scored on every OCR question as clean, low resolution and motion bl
 
 **Takeaway:** the model judges whether a defect is *visible*, not whether restoring it *pays off*. That is good enough for strong blur and for mild defocus, but not for mild motion blur (misses still fixable) or low resolution (invisible). When restoration is cheap and faithful, restoring every image is the safe default; the hybrid buys back about half the GPU time when degradations are strong.
 
+## Is it specific to DeepEyes? The base model without zooming (Q1)
+Qwen2.5-VL-7B-Instruct (DeepEyes before RL) answers in one greedy turn with no tools (`--agent plain`), on exactly the same images and restorations.
+
+| OCR condition | base model, no zoom | DeepEyes | DeepEyes − base |
+|---|---|---|---|
+| clean | 88.4 | 88.7 | +0.3 (p=0.78) |
+| clean, deblurred anyway | 88.1 | 87.8 | −0.3 |
+| low res ×4 | 61.4 | 67.8 | +6.4 (p=1e-6) |
+| low res ×4, whole-image SwinIR | 74.0 | 77.5 | +3.5 (p=0.001) |
+| motion blur 2 | 45.5 | 59.5 | +14.0 (p=5e-19) |
+| motion blur 2, whole-image Restormer | 75.1 | 78.0 | +2.9 (p=0.007) |
+
+Whole-image restoration helps the base model more than DeepEyes: +12.6 vs +9.7 on low resolution, and +29.6 vs +18.5 on motion blur (difference +11.1, 95% CI [+7.9, +14.5]). So zooming already recovers part of what restoration recovers, especially on blur. Restoration alone (base model) still beats zooming alone (DeepEyes) by 6 to 16 points, and the two together give the best result.
+
 ## Extension: other degradations, V*, and the experiment plan
 The same picture holds on objects (V*, 191 questions, ground-truth boxes) and on six degradation types.
 
@@ -150,7 +166,7 @@ Our reading of the results so far, to discuss with the team:
   - defocus at severity 2: how often the model asks to restore an image that cannot be recovered (wasted GPU time);
   - defocus in the mixed text set, and other degradations (low light) for the two-stage decision;
   - real low-quality text images instead of synthetic degradations;
-  - other models besides DeepEyes-7B.
+  - other models besides DeepEyes-7B and its base model (Q1).
 
 ## Repository guide
 Reading order:
@@ -175,8 +191,9 @@ Reading order:
 | B3 | Mixed text set: model, rules, or a hybrid? | `b3_mixed.sh`, `b3_mixed.py` | hybrid = oracle (80.6 vs 80.9) at half the GPU time of always deblur |
 | B3 sev. 1 | The same at a milder severity | `b3s1_mild.sh`, `b3_mixed.py --sev 1` | always deblur best (86.3); the hybrid −1.5 |
 | D1 | Mild defocus: recoverable, and who decides? | `d1_defocus.sh`, `d1_analyze.py` | +3.1 with Restormer; the model's decision ties always deblur |
+| Q1 | The base model (Qwen2.5-VL-7B) without zooming | `q1_base_model.sh`, `q1_analyze.py` | ties DeepEyes on clean; gains more from restoration (overlap with zooming, mostly on blur) |
 
-Analysis of every OCR condition: `python explore/o_analyze.py`. Experiment B: `python explore/b3_mixed.py [--sev 1]`, `python explore/d1_analyze.py`, figure `python explore/make_b_figure.py`.
+Analysis of every OCR condition: `python explore/o_analyze.py`. Experiment B: `python explore/b3_mixed.py [--sev 1]`, `python explore/d1_analyze.py`, `python explore/q1_analyze.py`, figure `python explore/make_b_figure.py`.
 
 **Extension experiments (V*, HR-Bench 4K, experiment plan):**
 
@@ -272,6 +289,7 @@ Each result file has one JSON record per question: the full multi-turn transcrip
 | `self_global --tool T` | stage 1 asks the model whether the whole image should be restored; if yes, T is applied globally before the unchanged episode (B1) |
 | `decide` | stage 1 only, no episode: records the decision (B1, B2) |
 | `hybrid_global --rules_path F --sr_tool T1 --tool T2` | short side below `short_side_max` in F → T1 (e.g. bicubic); otherwise the stage-1 query decides on T2 (B3) |
+| `--agent plain` | instead of the DeepEyes episode, one single-turn answer with no system prompt and no tools (the whole-image policy still runs first); serve the base model with `bash scripts/serve.sh qwen` (Q1) |
 | `--decide_prompt V` | stage-1 wording: `yn` (blur, default), `qyn` (question-aware), `probe6` (E5a probe), `*_lr` (low-resolution wording), `*_c2048` (image resized to long side 2048 first) |
 | `--crop_tool T\|clean` | (with any policy) also restore every zoom crop from the degraded image with T, or replace it by the clean crop (O3) |
 | `--box_from FILE` | (with any policy) the first zoom box is replaced by the first zoom box in FILE, e.g. the clean run (O4) |
