@@ -16,6 +16,8 @@ case "$cmd" in
   get)
     mkdir -p "$ZIPDIR" "$OUT"
     zip="$ZIPDIR/e6_$t.zip"
+    # a prefetch (scripts/e6r_prefetch.sh) may still be downloading this zip: wait for it instead of racing it
+    while compgen -G "$zip*.part" > /dev/null || [ -f "$ZIPDIR/.fetching_$t" ]; do sleep 30; done
     [ -f "$zip" ] || "$(dirname "$FOUNDIR_PY")/gdown" -c "${ID[$t]}" -O "$zip"
     # the archive's top folder is not known in advance: find the <bench>/<t><sev>/ prefix from the listing
     unzip -Z1 "$zip" > "$ZIPDIR/$t.list"
