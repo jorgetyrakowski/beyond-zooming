@@ -25,3 +25,10 @@ __pycache__/
 # visual grids of benchmark images (dataset licences: regenerate with explore/e0_check_restorers.py)
 results/check_restorers/*.jpg
 results/zoom_examples/
+
+# E6 Track B real paired datasets (download with explore/e6_trackb.py instructions)
+data/trackb/
+# LaTeX intermediate files of the reports
+reports/**/build/
+# E6 galleries show benchmark images (dataset licences: regenerate with explore/e6_gallery.py)
+results/figures/e6_gallery_*.png

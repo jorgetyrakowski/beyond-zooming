@@ -119,3 +119,22 @@ def test_fit_to_and_token_tools():
     hz = degrade.apply(_photo(400, 300), "haze", 3)
     out = np.asarray(restorers.TOOLS["dehaze_dcp"](hz)).astype(float)
     assert out.std() > np.asarray(hz).astype(float).std()                       # contrast comes back
+
+
+def test_e6_degradations():
+    rng = np.random.default_rng(0)
+    img = Image.fromarray((rng.random((300, 400, 3)) * 200 + 30).astype(np.uint8))
+    assert degrade.MIXED_TYPES == ["clean", "lowres", "gauss_blur", "motion_blur", "noise", "lowlight", "jpeg"]
+    clean = np.asarray(img).astype(float)
+    for d in degrade.DEGRADATIONS_E6:
+        diffs = []
+        for s in (1, 2, 3):
+            a = degrade.apply(img, d, s, key="x")
+            assert a.size == img.size and a.mode == "RGB", d
+            assert (np.asarray(a) == np.asarray(degrade.apply(img, d, s, key="x"))).all(), d
+            diffs.append(np.abs(np.asarray(a).astype(float) - clean).mean())
+        assert diffs[0] < diffs[1] < diffs[2], (d, diffs)
+    over = np.asarray(degrade.apply(img, "overexposure_ev", 3)).astype(float)
+    assert over.mean() > clean.mean()
+    uw = np.asarray(degrade.apply(img, "underwater", 3)).astype(float)
+    assert uw[..., 0].mean() < uw[..., 2].mean()

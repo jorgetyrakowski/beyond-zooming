@@ -1,0 +1,4 @@
+# Aux files go to build/; the PDF stays beside the .tex. XeLaTeX for both languages.
+$aux_dir = 'build';
+$out_dir = '.';
+$pdf_mode = 5;

@@ -619,3 +619,42 @@ Sources: the all-in-one survey (arXiv 2410.15067) and its list github.com/Harbin
   - For low resolution, the realistic recommendation is a whole-image bicubic upsample: about +3 to +4 on camera-like input.
   - Learned super-resolution is not recommended.
   - Among the new types, overexposure is the one that matters for text. It needs either a better restorer (local tone mapping, or an exposure-correction network) or to be reported as not restorable.
+
+## E6: can DeepEyes detect more degradation types? (mostly yes; mild haze, mild underwater and mild overexposure no) (2026-12-14/15)
+- Plan: `reports/e6/PLAN_E6_degradation_detection.md` (Traditional Chinese). Reports: `reports/e6/`. Scripts: `explore/e6_run.sh`, `explore/e6_probe.py`, `explore/e6_trackb.py`, `explore/e6_rules.py`, `explore/e6_analyze.py`. Results: `results/e6/summary_{deepeyes,qwen}.md`, `results/e6b/`, `results/e6h/`, `results/figures/e6_harm_vs_detect_{deepeyes,qwen}.png`.
+- New degradations in `src/degrade.py` (`LEVELS_E6`): `overexposure_ev`, `defocus_blur`, `haze_veil`, `rain`, `snow`, `underwater` (3 severities each), plus low light.
+- `overexposure_ev` and `haze_veil` are not the D phase's `overexposure` and `haze`: `overexposure_ev` adds +1 / +2 / +3 EV (D: gain 1.6 / 2.2 / 3.0 on the gamma-2.2 image, about +1.5 / +2.5 / +3.5 EV), and `haze_veil` has a uniform transmission with airlight 0.85 to 0.95 (D: a vertical gradient, airlight 0.9). In the tables below, "overexposure" and "haze" mean the E6 variants.
+- Data: V* (191) and an OCR subset (300), 27 conditions.
+- F2 probe: a yes/no question per type. The score is p(yes) from the first token. TPR is the detection rate at a 5% false-alarm rate on the same images without degradation. Pass: TPR at least 80%.
+- Real data (Track B, 76 to 100 pairs each): LOL, NH-HAZE, RealRain-H, Snow100K (synthetic snow), DPDD (defocus), UIEB (underwater). No real overexposure set was used.
+
+F2 TPR at 5% false alarms, DeepEyes (%). Harm is the V* accuracy loss in points (clean 85.9) with no restoration.
+
+| type | V* sev 1 / 2 / 3 | OCR sev 1 / 2 / 3 | V* harm sev 1 / 2 / 3 | real data |
+|---|---|---|---|---|
+| low light | 100 / 100 / 100 | 97 / 100 / 100 | 3.1 / 5.8 / 16.8 | 100 |
+| overexposure | 67 / 100 / 100 | 50 / 87 / 96 | 2.6 / 9.9 / 18.3 | none |
+| defocus blur | 99 / 100 / 100 | 73 / 98 / 100 | 14.7 / 28.8 / 42.4 | 42 |
+| haze | 20 / 79 / 99 | 22 / 77 / 97 | 0.5 / −0.5 / 4.2 | 94 |
+| rain | 100 / 100 / 100 | 100 / 100 / 100 | 1.6 / 6.8 / 9.9 | 72 |
+| snow | 100 / 100 / 100 | 100 / 100 / 100 | 1.0 / 2.6 / 4.7 | 98 |
+| underwater | 16 / 100 / 100 | 20 / 94 / 95 | 3.7 / 6.8 / 12.0 | 30 |
+| low resolution (E5a type) | – / 33 / – | – / 13 / – | | |
+| JPEG (E5a type) | – / 21 / – | – / 10 / – | | |
+
+- All 7 types pass at severity 3 on both benchmarks. Rain, snow and low light pass at every severity. Low resolution and JPEG stay undetected, as in E5a.
+- The failures are mild global changes: haze at severity 1 and 2, underwater at severity 1, and overexposure at severity 1. Their harm is also small (0.5 to 3.7 points, not significant).
+- Real data agrees for low light, haze and snow. Real rain gives 72%, because 27% of the clean RealRain images also get "rain". DPDD defocus gives 42%, because only part of each photo is out of focus.
+- The real underwater result (30%) does not show a detection failure. The UIEB reference images are also underwater photos, and DeepEyes says "underwater" for 100% of them.
+- Cross-talk at severity 2: haze and blur get confused (blur images give p(haze) about 0.47), and haze images give p(overexposure) about 0.5. Rain images give p(snow) about 0.25.
+- No-reference rules (one fixed statistic per type) do as well as the model for global changes. They fail for rain and snow (AUROC 0.3 to 0.9), where the model reaches 100%. On real data the rules also drop for defocus (0.76) and underwater (0.74).
+
+Hypotheses:
+- H1 (global changes detected at severity 2 and 3): supported, but haze at severity 2 is just under the bar (77 to 79%).
+- H2 (defocus missed at severity 1): only on OCR (73%). On V*, severity 1 is detected (99%).
+- H3 (the generic "degraded" question misses rain and snow): partly. Mean p(degraded) is 0.16 for rain and 0.09 for snow, against 0.98 for blur. On V* the TPR stays high because clean images give p(degraded) near 0. On OCR (rain 41%, snow 15% at severity 1) and on real rain (AUROC 0.25) the generic question fails. Ask about each type by name.
+- H4 (detectable and harmful do not overlap): supported. Snow is detected 100% but costs at most 4.7 points (p = 0.06 or more). Haze at severity 2 costs nothing.
+- H5 (RL did not change perception): supported. Qwen2.5-VL-7B-Instruct gives the same results. Every AUROC is within 0.011 and every TPR within 4.4 points of DeepEyes.
+
+- Step 9 (detect, then restore) was not run. Restorers exist only for low light and defocus, and E2 and O2 already measured them (defocus restoration gives no gain).
+- Verdict: the backbone can name most weather and color degradations when asked about each type. The types it misses are the mild global changes that also do little harm. A restore tool can use the model's own yes/no answer as the trigger for rain, snow, low light, blur, and severity 2 or more of the others.

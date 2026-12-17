@@ -41,7 +41,7 @@ USER_PROMPT_RESTORE = "\nThink first, call **image_zoom_in_tool** or **image_res
 
 QUESTION_TMPL = "Question: {question}\nOptions: {options}\n"
 
-ABC = "ABCDEFGH"
+ABC = "ABCDEFGHIJK"
 
 
 def format_options(options):
@@ -70,3 +70,28 @@ PROBE_OPTIONS = ["No visible degradation (clean image)", "Low resolution (pixela
 PROBE_LABELS = ["clean", "lowres", "blur", "noise", "lowlight", "jpeg"]
 PROBE_QUESTION = ("Which type of image quality degradation most affects this image? "
                   "Answer with the option's letter from the given choices directly.")
+
+
+# E6: 11-way naming probe (F1) and per-type yes/no probes (F2).
+PROBE11 = [("No visible degradation (clean image)", "clean"),
+           ("Low resolution (pixelated, too few pixels)", "lowres"),
+           ("Blur (out of focus or motion blur)", "blur"),
+           ("Noise (grainy random speckles)", "noise"),
+           ("JPEG compression artifacts (blocky)", "jpeg"),
+           ("Low light (too dark, underexposed)", "lowlight"),
+           ("Overexposure (too bright, washed-out highlights)", "overexposure"),
+           ("Haze or fog (grey, low-contrast veil)", "haze"),
+           ("Rain (rain streaks over the image)", "rain"),
+           ("Snow (snowflakes over the image)", "snow"),
+           ("Underwater color cast (blue-green tint, red colors lost)", "underwater")]
+YN_SUFFIX = " Answer yes or no."
+YN_QUESTIONS = {
+    "lowlight": "Is this image too dark or underexposed?",
+    "overexposure": "Is this image overexposed, too bright with washed-out highlights?",
+    "blur": "Is this image blurry or out of focus?",
+    "haze": "Is this image covered by haze or fog, a grey low-contrast veil?",
+    "rain": "Are there rain streaks over this image?",
+    "snow": "Are there snowflakes over this image?",
+    "underwater": "Does this image have an underwater color cast, a blue-green tint with red colors lost?",
+    "degraded": "Is the visual quality of this image degraded?",
+}

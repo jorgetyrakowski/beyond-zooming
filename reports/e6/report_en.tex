@@ -1,0 +1,231 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage{fontspec}
+\setmainfont{NimbusSans}[Path=/usr/share/fonts/opentype/urw-base35/, Extension=.otf, UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic]
+\setmonofont{Nimbus Mono PS}[Scale=0.95]
+\input{style}
+\definecolor{missred}{HTML}{B03A2E}
+\newcommand{\miss}[1]{\textcolor{missred}{#1}}
+\renewcommand{\footertext}{beyond-zooming / Experiment E6 report (degradation detection)}
+
+\begin{document}
+\reporttitle{Experiment E6: can DeepEyes detect more degradation types?}
+{7 degradation types $\times$ 3 severities on V* and MME-RealWorld OCR + real photos + Qwen2.5-VL baseline $\cdot$ Yi-Hsiang Ho, Team 11 $\cdot$ 2026-12-17}
+
+\tlbox{\textbf{TL;DR.}
+I tested whether DeepEyes can recognize 7 more degradation types: low light, overexposure, defocus blur, haze, rain, snow, and underwater color cast.
+It recognizes most of them when I ask about each type by name (``Is this image X?'').
+Rain, snow, and low light are detected at every severity.
+Defocus blur, overexposure, and underwater are detected from severity 2.
+Haze is weaker and is detected only at severity 3.}
+\tlbox{The model misses only mild haze, a mild underwater cast, and mild overexposure, and these cost at most 3.7 accuracy points on V*.
+The most harmful type, defocus blur (up to 42.4 points), is detected at every severity.
+So the model's own yes/no answer can decide when to call a restore tool.}
+\tlbox{Two cautions.
+(1) Do not ask the generic question ``Is the image quality degraded?''.
+The model treats rain and snow as scene content, not as a defect, so the trigger must ask about each type.
+(2) The original Qwen2.5-VL-7B gives almost the same results as DeepEyes, so RL training did not change what the model can see.}
+
+\section{Setup}
+E5a found that DeepEyes names blur and low light, but calls low-resolution and JPEG images ``clean''.
+E6 asks whether it detects six more types, so that its own answer can decide when to call a restore tool.
+\Cref{tab:deg} lists the degradations, and \cref{fig:examples} shows them on one scene.
+Each degradation is deterministic: the random seed comes from the image id, so the same image and condition always give the same result.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}l Y l@{}}
+    \toprule
+    Degradation & How I make it & Severity 1 / 2 / 3 \\
+    \midrule
+    low light & darker image with a gamma curve (the E5a version) & gamma 1.5 / 2.0 / 2.5 \\
+    overexposure & exposure gain in linear light, then clipping & +1 / +2 / +3 EV \\
+    defocus blur & disk (pillbox) kernel & radius 3 / 6 / 12 px \\
+    haze & $I = J t + A (1 - t)$ with a uniform transmission $t$, airlight $A$ = 0.85 to 0.95 & $t$ = 0.7 / 0.5 / 0.3 \\
+    rain & slanted streaks ($\pm$20\textdegree) and a light veil & density $\times$1 / $\times$2 / $\times$4 \\
+    snow & small far flakes, large soft near flakes, and a light veil & density $\times$1 / $\times$2 / $\times$4 \\
+    underwater & red absorbed first, blue last ($e^{-b_c d}$), blue-green veil & depth $d$ = 0.5 / 1.5 / 3.0 \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Degradations. Sizes in pixels are at a short side of 1024 px and scale with the image. In the code, overexposure and haze are \texttt{overexposure\_ev} and \texttt{haze\_veil}. They are not the \texttt{overexposure} and \texttt{haze} of the D phase, whose overexposure is about 0.5 EV stronger.}
+  \label{tab:deg}
+\end{table}
+
+
+\begin{itemize}
+  \item Synthetic data: V* \cite{vstar} (191 images) and a 300-question subset of MME-RealWorld OCR \cite{mmerw}. Each image appears in 27 conditions: clean, 7 types $\times$ 3 severities, and 5 E5a types at severity 2.
+  \item Real data: six paired datasets with 76 to 100 pairs each. Each pair is a degraded photo and its reference photo of the same scene (\cref{sec:real}).
+  \item Models: DeepEyes-7B \cite{deepeyes} and, as the model before RL, Qwen2.5-VL-7B-Instruct \cite{qwen25vl}, both served with vLLM.
+  \item Probe F1: a multiple-choice question with 11 options (clean and 10 degradation types), shuffled for each image.
+  \item Probe F2: one yes/no question per type, plus a generic question ``Is the image degraded?''. The score is p(yes), the probability of ``yes'' as the first answer token. Both probes see the whole image, without tools.
+  \item Detection rate: I set a cutoff on p(yes) so that only 5\% of the clean versions of the same images pass it. TPR (true positive rate) is the share of degraded images above that cutoff. A condition passes if its TPR is at least 80\%, a threshold that I fixed before the runs.
+  \item Accuracy loss: DeepEyes answers each benchmark question as usual (zoom allowed, no restoration), once on the clean and once on the degraded image. The loss is the clean accuracy minus the degraded accuracy, in percentage points (``points''). An exact McNemar test compares the two runs question by question.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.64\linewidth]{e6_examples.png}
+  \caption{Each degradation on a made-up street scene, degraded exactly as in the runs. Each panel is the center half of the image. The scene replaces a benchmark image, because the dataset licences do not allow redistribution.}
+  \label{fig:examples}
+\end{figure}
+
+\section{Detection on synthetic data}
+All 7 types pass at severity 3 on both benchmarks (\cref{tab:tpr}).
+Rain, snow, and low light pass at every severity.
+The misses are mild global changes: haze at severity 1 and 2, underwater at severity 1, and overexposure at severity 1.
+Such an image still looks like a normal photo with a different contrast or white balance, and in F1 the model answers ``clean'' for 78 to 95\% of them.
+F1 agrees with F2 for the clear cases: at severity 2, the model names rain, snow, blur, and low light correctly for at least 80\% of the images.
+Low resolution and JPEG stay undetected, as in E5a.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{V*} & \multicolumn{3}{c}{OCR} \\
+    \cmidrule(lr){2-4}\cmidrule(l){5-7}
+    Degradation & sev 1 & sev 2 & sev 3 & sev 1 & sev 2 & sev 3 \\
+    \midrule
+    low light & 100.0 & 100.0 & 100.0 & 97.0 & 100.0 & 100.0 \\
+    rain & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+    snow & 100.0 & 100.0 & 100.0 & 99.7 & 100.0 & 100.0 \\
+    defocus blur & 99.0 & 100.0 & 100.0 & \miss{73.3} & 97.7 & 100.0 \\
+    overexposure & \miss{66.5} & 99.5 & 100.0 & \miss{50.3} & 87.0 & 95.7 \\
+    underwater & \miss{16.2} & 100.0 & 100.0 & \miss{20.0} & 94.3 & 94.7 \\
+    haze & \miss{19.9} & \miss{78.5} & 99.0 & \miss{21.7} & \miss{77.3} & 97.0 \\
+    \midrule
+    low resolution (E5a) & -- & \miss{33.0} & -- & -- & \miss{12.7} & -- \\
+    JPEG (E5a) & -- & \miss{20.9} & -- & -- & \miss{10.0} & -- \\
+    noise (E5a) & -- & 93.2 & -- & -- & \miss{76.7} & -- \\
+    \bottomrule
+  \end{tabular}
+  \caption{DeepEyes detection rate (F2 TPR in \% at a 5\% false-alarm rate). Red values are below the 80\% pass threshold. The E5a types use the generic question. n = 191 (V*) and 300 (OCR) per cell.}
+  \label{tab:tpr}
+\end{table}
+
+\section{Detection versus accuracy loss}
+The types that the model misses are also the types that hurt little (\cref{fig:harm}).
+On V*, the 4 missed conditions cost at most 3.7 points, and none of these losses is significant (p $\geq$ 0.09).
+Defocus blur costs the most, up to 42.4 points at severity 3, and the model detects it at every severity.
+The opposite also happens: snow is always detected but costs at most 4.7 points (p = 0.06).
+So a trigger that follows the model's answer would sometimes restore images that do not need it.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\linewidth]{e6_harm_vs_detect_deepeyes.png}
+  \caption{Detection rate (F2 TPR at 5\% FPR) against the accuracy loss of DeepEyes without restoration. Left: V*, all severities (clean accuracy 85.9\%). Right: OCR, severity 2 (clean accuracy 88.4\%). Marker size is the severity. The dashed line is the 80\% pass threshold, and the dotted line marks a 2-point loss.}
+  \label{fig:harm}
+\end{figure}
+
+\section{Real photos}
+\label{sec:real}
+Real photos agree for low light, haze, and snow (\cref{tab:real}).
+Rain and defocus are lower, and underwater looks like a failure, but most of these gaps come from the reference photos.
+The UIEB references are also underwater photos, and the model answers ``underwater'' for all of them, so the two sides cannot be told apart.
+For NH-HAZE2 and RealRain-1k-H, 46\% and 27\% of the references get ``yes''.
+This raises the cutoff and lowers the TPR, even though the model says ``yes'' to almost every degraded photo.
+DPDD photos are only partly out of focus, and the model answers ``blur'' for 38\% of them.
+Snow100K adds synthetic snow to real photos, and I found no real overexposure set.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}llrccrr@{}}
+    \toprule
+    Dataset & Type & n & AUROC & TPR (\%) & yes, degraded (\%) & yes, reference (\%) \\
+    \midrule
+    LOL \cite{lol} & low light & 100 & 1.000 & 100.0 & 100.0 & 1.0 \\
+    Snow100K \cite{snow100k} & snow & 100 & 0.992 & 98.0 & 98.0 & 0.0 \\
+    NH-HAZE2 \cite{nhhaze2} & haze & 90 & 0.990 & 94.4 & 100.0 & 45.6 \\
+    RealRain-1k-H \cite{realrain} & rain & 100 & 0.953 & \miss{72.0} & 97.0 & 27.0 \\
+    DPDD \cite{dpdd} & defocus blur & 76 & 0.850 & \miss{42.1} & 38.2 & 5.3 \\
+    UIEB \cite{uieb} & underwater & 90 & 0.635 & \miss{30.0} & 100.0 & 100.0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{DeepEyes F2 on real paired photos. AUROC is the chance that a random degraded photo gets a higher p(yes) than a random reference photo (0.5 is chance). TPR is at a 5\% false-alarm rate on the references. ``yes'' means p(yes) $>$ 0.5.}
+  \label{tab:real}
+\end{table}
+
+\section{Confusion between types}
+Haze is the most confused question (\cref{tab:cross}).
+Blurred images get p(haze) $\approx$ 0.48, and hazy images get p(overexposure) $\approx$ 0.50.
+Blur, haze, and overexposure all make an image look soft or washed out, and this overlap is why haze has the lowest detection rate.
+Rain images also get p(snow) $\approx$ 0.25.
+
+The generic question is weak for weather.
+Mean p(degraded) is 0.16 for rain and 0.09 for snow, against 0.98 for blur, so the model treats rain and snow as part of the scene.
+On V*, the generic question still reaches a high TPR, because clean images give p(degraded) close to 0.
+On OCR at severity 1, its TPR falls to 41\% for rain and 15\% for snow, and on real rain its AUROC is 0.25.
+
+\begin{table}[H]
+  \centering\small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}lcccccccc@{}}
+    \toprule
+    & \multicolumn{8}{c}{Question} \\
+    \cmidrule(l){2-9}
+    True degradation & low light & overexp. & blur & haze & rain & snow & underwater & degraded? \\
+    \midrule
+    clean & 0.00 & 0.01 & 0.00 & 0.04 & 0.01 & 0.01 & 0.02 & 0.00 \\
+    low light & \textbf{0.82} & 0.00 & 0.01 & 0.30 & 0.01 & 0.01 & 0.04 & 0.40 \\
+    overexposure & 0.02 & \textbf{0.80} & 0.11 & 0.14 & 0.02 & 0.01 & 0.13 & 0.52 \\
+    defocus blur & 0.01 & 0.05 & \textbf{0.99} & 0.48 & 0.02 & 0.01 & 0.04 & 0.98 \\
+    haze & 0.10 & 0.50 & 0.29 & \textbf{0.68} & 0.04 & 0.01 & 0.10 & 0.56 \\
+    rain & 0.00 & 0.01 & 0.02 & 0.03 & \textbf{0.99} & 0.25 & 0.01 & 0.16 \\
+    snow & 0.00 & 0.03 & 0.01 & 0.03 & 0.03 & \textbf{0.99} & 0.01 & 0.09 \\
+    underwater & 0.09 & 0.13 & 0.02 & 0.29 & 0.02 & 0.01 & \textbf{0.86} & 0.22 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Mean p(yes) of DeepEyes on V* at severity 2. Rows are the true degradation, and columns are the questions. Bold marks the matching question.}
+  \label{tab:cross}
+\end{table}
+
+\section{Hypotheses and the Qwen baseline}
+\Cref{tab:hyp} checks the five hypotheses of the plan.
+Qwen2.5-VL-7B-Instruct, the same backbone before RL, gives the same picture: every AUROC is within 0.011 and every TPR within 4.4 points of DeepEyes.
+The full Qwen table is in \texttt{results/e6/summary\_qwen.md}.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.6cm} l Y@{}}
+    \toprule
+    Hypothesis & Result & Evidence \\
+    \midrule
+    H1. Global changes (low light, overexposure, haze, underwater) are detected at severity 2 and 3. & mostly yes & All pass except haze at severity 2 (77 to 79\%). \\
+    \addlinespace
+    H2. Defocus blur is often missed at severity 1. & partly & Missed on OCR (73\%), but detected on V* (99\%). \\
+    \addlinespace
+    H3. The generic question misses rain and snow. & partly & Mean p(degraded) is 0.16 (rain) and 0.09 (snow). TPR is low on OCR and real rain, but high on V*. \\
+    \addlinespace
+    H4. Detectable and harmful do not always overlap. & yes & Snow is always detected but costs at most 4.7 points. Haze at severity 2 costs nothing. \\
+    \addlinespace
+    H5. RL did not change what the model detects. & yes & Qwen matches DeepEyes within 0.011 AUROC and 4.4 TPR points. \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Hypotheses of the E6 plan and their results.}
+  \label{tab:hyp}
+\end{table}
+
+\section{Limits and next steps}
+These results have three gaps.
+Overexposure has no real-data check, and the UIEB and NH-HAZE2 references are not truly clean, so the real-data TPR for underwater and haze is likely too low.
+The accuracy loss covers 3 severities only on V*, and OCR has severity 2 only.
+I also did not run detect-then-restore, because restorers exist only for low light and defocus, and E2 and O2 already measured them (defocus restoration gives no gain).
+
+For a restore tool, the model's own yes/no answer is a usable trigger for rain, snow, low light, blur, and severity 2 or more of the other types.
+The next step is restorers for rain, snow, haze, and underwater, starting with the perfect-restoration ceiling, as in E2b.
+The code is in \texttt{explore/e6\_*.py} and \texttt{src/degrade.py}, the results are in \texttt{results/e6}, \texttt{e6b}, and \texttt{e6h}, and the run log is the E6 entry of \texttt{results/JOURNAL.md}.
+
+\renewcommand{\refname}{References}
+{\footnotesize
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{vstar} P. Wu and S. Xie. V*: Guided visual search as a core mechanism in multimodal LLMs. CVPR, 2024.
+\bibitem{mmerw} Y.-F. Zhang et al. MME-RealWorld: Could your multimodal LLM challenge high-resolution real-world scenarios that are difficult for humans? ICLR, 2025.
+\bibitem{deepeyes} Z. Zheng et al. DeepEyes: Incentivizing ``thinking with images'' via reinforcement learning. arXiv:2505.14362, 2025.
+\bibitem{qwen25vl} S. Bai et al. Qwen2.5-VL technical report. arXiv:2502.13923, 2025.
+\bibitem{lol} C. Wei, W. Wang, W. Yang, and J. Liu. Deep Retinex decomposition for low-light enhancement. BMVC, 2018.
+\bibitem{snow100k} Y.-F. Liu, D.-W. Jaw, S.-C. Huang, and J.-N. Hwang. DesnowNet: Context-aware deep network for snow removal. IEEE TIP, 2018.
+\bibitem{nhhaze2} C. O. Ancuti, C. Ancuti, F.-A. Vasluianu, R. Timofte, et al. NTIRE 2021 NonHomogeneous dehazing challenge report. CVPR Workshops, 2021.
+\bibitem{realrain} W. Li, Q. Zhang, J. Zhang, Z. Huang, X. Tian, and D. Tao. Toward real-world single image deraining: A new benchmark and beyond. arXiv:2206.05514, 2022.
+\bibitem{dpdd} A. Abuolaim and M. S. Brown. Defocus deblurring using dual-pixel data. ECCV, 2020.
+\bibitem{uieb} C. Li, C. Guo, W. Ren, R. Cong, J. Hou, S. Kwong, and D. Tao. An underwater image enhancement benchmark dataset and beyond. IEEE TIP, 2019.
+\end{thebibliography}
+}
+\end{document}
