@@ -625,8 +625,9 @@ Sources: the all-in-one survey (arXiv 2410.15067) and its list github.com/Harbin
 - New degradations in `src/degrade.py` (`LEVELS_E6`): `overexposure_ev`, `defocus_blur`, `haze_veil`, `rain`, `snow`, `underwater` (3 severities each), plus low light.
 - `overexposure_ev` and `haze_veil` are not the D phase's `overexposure` and `haze`: `overexposure_ev` adds +1 / +2 / +3 EV (D: gain 1.6 / 2.2 / 3.0 on the gamma-2.2 image, about +1.5 / +2.5 / +3.5 EV), and `haze_veil` has a uniform transmission with airlight 0.85 to 0.95 (D: a vertical gradient, airlight 0.9). In the tables below, "overexposure" and "haze" mean the E6 variants.
 - Data: V* (191) and an OCR subset (300), 27 conditions.
+- Shared images (not versioned, dataset licences): `explore/e6_export.py` writes every degraded image to `data/e6_degraded`, and `explore/e6_hard_set.py` collects the 10 hardest samples per benchmark and type in `data/e6_hard` (questions and answers in separate files).
 - F2 probe: a yes/no question per type. The score is p(yes) from the first token. TPR is the detection rate at a 5% false-alarm rate on the same images without degradation. Pass: TPR at least 80%.
-- Real data (Track B, 76 to 100 pairs each): LOL, NH-HAZE, RealRain-H, Snow100K (synthetic snow), DPDD (defocus), UIEB (underwater). No real overexposure set was used.
+- Real data (Track B, 76 to 100 pairs each): LOL, NH-HAZE2, RealRain-H, Snow100K (synthetic snow), DPDD (defocus), UIEB (underwater). No real overexposure set was used.
 
 F2 TPR at 5% false alarms, DeepEyes (%). Harm is the V* accuracy loss in points (clean 85.9) with no restoration.
 

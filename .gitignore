@@ -28,6 +28,10 @@ results/zoom_examples/
 
 # E6 Track B real paired datasets (download with explore/e6_trackb.py instructions)
 data/trackb/
+# E6 degraded images derived from benchmark images (regenerate with explore/e6_export.py)
+data/e6_degraded/
+data/e6_hard/
+data/e6_hard.zip
 # LaTeX intermediate files of the reports
 reports/**/build/
 # E6 galleries show benchmark images (dataset licences: regenerate with explore/e6_gallery.py)
