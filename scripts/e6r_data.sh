@@ -16,6 +16,9 @@ case "$cmd" in
   get)
     mkdir -p "$ZIPDIR" "$OUT"
     zip="$ZIPDIR/e6_$t.zip"
+    if [ ! -f "$zip" ] && "$PY" explore/e6r_check_data.py --type "$t" > /dev/null 2>&1; then
+      echo "[e6r_data] $t already extracted and complete"; exit 0
+    fi
     # a prefetch (scripts/e6r_prefetch.sh) may still be downloading this zip: wait for it instead of racing it
     while compgen -G "$zip*.part" > /dev/null || [ -f "$ZIPDIR/.fetching_$t" ]; do sleep 30; done
     [ -f "$zip" ] || "$(dirname "$FOUNDIR_PY")/gdown" -c "${ID[$t]}" -O "$zip"
