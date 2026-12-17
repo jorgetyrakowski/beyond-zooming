@@ -8,12 +8,16 @@
 #   PRINT=1 TYPE=clean bash explore/e6r.sh > queues/e6r_clean.txt   (after all types: clean false alarms)
 source "$(dirname "${BASH_SOURCE[0]}")/../scripts/experiment.sh"
 SETS="mmerw_ocr:2 vstar:2 vstar:3"
-C="--tag e6r --concurrency 6"
+# concurrency: the 5 decision queries of an image share its prefix-cached tokens, but the KV cache holds only
+# ~48k tokens (~3 large OCR images): at 6 images in flight the cached image is evicted (45% hit rate, 14 s/image);
+# at 2 it is reused (81%, 2.5 s/image). Episodes: 3 and 6 are equally fast (10 s/episode on OCR), 2 is slower.
+C="--tag e6r --concurrency 4"
+CD="--tag e6r --concurrency 2"
 T=${TYPE:?set TYPE=defocus_blur|lowlight|rain|haze_veil|clean}
 if [ "$T" = clean ]; then
   # stage-1 decisions on clean images; FoundIR only on the ones either rule flags (false alarms); clean
   # never-restore answers are reused (results/e1 mmerw_ocr clean none, results/e0 vstar clean none)
-  for b in mmerw_ocr vstar; do run $C --bench $b --policy decide --decide_prompt e6any4; done
+  for b in mmerw_ocr vstar; do run $CD --bench $b --policy decide --decide_prompt e6any4; done
   shell "$PY" explore/e6r_flagged.py
   shell bash scripts/gpu_window.sh --foundir scripts/foundir_restore.py --src_dir data/e6_degraded/clean0 \
     --dst_dir data/cache/global/foundir/clean0
@@ -25,7 +29,7 @@ fi
 R="--image_root data/e6_degraded --degradation $T"
 shell bash scripts/e6r_data.sh get $T
 # 1) stage-1 decisions (one record has both rules)   2) never restore
-for bs in $SETS; do run $C $R --bench ${bs%:*} --severity ${bs#*:} --policy decide --decide_prompt e6any4; done
+for bs in $SETS; do run $CD $R --bench ${bs%:*} --severity ${bs#*:} --policy decide --decide_prompt e6any4; done
 for bs in $SETS; do run $C $R --bench ${bs%:*} --severity ${bs#*:} --policy none; done
 # 3) GPU window: FoundIR on every degraded image   4) always restore
 for bs in $SETS; do
