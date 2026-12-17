@@ -1,4 +1,6 @@
-import os, sys
+import asyncio, os, sys
+
+import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import scoring, agent, degrade, rules
 from PIL import Image
@@ -279,3 +281,75 @@ def test_plain_agent_name_and_episode(tmp_path):
     text = msgs[0]["content"][1]["text"]
     assert "image_zoom_in_tool" not in text and text.endswith(agent.prompts.PLAIN_SUFFIX)
     assert scoring.extract_choice(log["pred"], s.options) == "B"
+
+
+def test_e6r_names_and_args():
+    import run
+    a = _args("--bench", "mmerw_ocr", "--degradation", "rain", "--severity", "2", "--policy", "decide",
+              "--decide_prompt", "e6any4", "--image_root", "data/e6_degraded")
+    assert run.cond_name(a) == "mmerw_ocr__rain2__decide-e6any4" and run.check_args(a) is None
+    a = _args("--bench", "vstar", "--degradation", "haze_veil", "--severity", "3", "--policy", "global",
+              "--tool", "foundir", "--image_root", "data/e6_degraded")
+    assert run.cond_name(a) == "vstar__haze_veil3__global-foundir"
+    a = _args("--bench", "vstar", "--policy", "self_global", "--decide_prompt", "e6gen", "--tool", "foundir",
+              "--decide_threshold", "0.3")
+    assert run.cond_name(a) == "vstar__clean__self_global-e6gen-foundir-t0.3"
+    a = _args("--bench", "vstar", "--policy", "global", "--tool", "foundir", "--ids_file", "x/clean_flagged.txt")
+    assert run.cond_name(a) == "vstar__clean__global-foundir+ids-clean_flagged"
+    # a pre-made type without --image_root is refused (nothing to synthesise it with)
+    a = _args("--bench", "vstar", "--degradation", "rain", "--severity", "2", "--policy", "none")
+    assert "image_root" in run.check_args(a)
+    from src import degrade
+    assert [degrade.FAMILY[d] for d in ("defocus_blur", "haze_veil", "rain", "lowlight")] == \
+        ["blur", "haze", "rain", "lowlight"]
+
+
+def test_e6r_p_yes_and_rule():
+    import math
+    p, mass = agent.p_yes([("Yes", math.log(0.6)), (" no", math.log(0.2)), ("Maybe", math.log(0.1))])
+    assert abs(p - 0.75) < 1e-9 and abs(mass - 0.8) < 1e-9
+    assert agent.p_yes([("The", 0.0)]) == (None, 0.0)
+    ps = {"lowlight": 0.1, "blur": 0.7, "haze": 0.2, "rain": 0.0, "generic": 0.4}
+    assert agent.e6r_restore(ps, "any4") == (True, 0.7, True)
+    assert agent.e6r_restore(ps, "gen") == (False, 0.4, True)
+    assert agent.e6r_restore(ps, "gen", threshold=0.3)[0] is True
+    assert agent.e6r_restore({**ps, "rain": None}, "any4") == (True, 0.7, False)
+
+
+def test_e6r_load_premade_and_decide(tmp_path):
+    from types import SimpleNamespace
+    import math
+    import run
+    clean = tmp_path / "c.png"
+    Image.new("RGB", (64, 48), "white").save(clean)
+    s = SimpleNamespace(id="mmerw/a-1", image_path=str(clean), question="q", options=["x", "y"])
+    p = agent.degraded_path(str(tmp_path / "e6"), "vstar", s.id, "rain", 2)
+    assert p.endswith("vstar/rain2/mmerw_a_1.png")
+    os.makedirs(os.path.dirname(p))
+    Image.new("RGB", (64, 48), "black").save(p)
+    cfg = _args("--bench", "vstar", "--degradation", "rain", "--severity", "2", "--image_root", str(tmp_path / "e6"),
+                "--policy", "decide", "--decide_prompt", "e6any4")
+    assert agent.load_degraded(s, "rain", 2, cfg).getpixel((0, 0)) == (0, 0, 0)
+    assert agent.load_degraded(s, "clean", 0, cfg).getpixel((0, 0)) == (255, 255, 255)
+    Image.new("RGB", (60, 48)).save(p)
+    with pytest.raises(ValueError):
+        agent.load_degraded(s, "rain", 2, cfg)
+    Image.new("RGB", (64, 48)).save(p)
+
+    asked = []
+
+    class Completions:
+        async def create(self, **kw):
+            q = kw["messages"][0]["content"][1]["text"]
+            asked.append(q)
+            y = 0.9 if q.startswith("Are there rain") else 0.05
+            top = [SimpleNamespace(token="Yes", logprob=math.log(y)), SimpleNamespace(token="No", logprob=math.log(1 - y))]
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Yes" if y > .5 else "No"),
+                                                            logprobs=SimpleNamespace(content=[SimpleNamespace(top_logprobs=top)]))],
+                                   usage=SimpleNamespace(prompt_tokens=100, completion_tokens=1))
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+    d = asyncio.run(agent.decide_only(client, "m", s, cfg, str(tmp_path / "wd")))
+    assert len(asked) == 5 and all(q.endswith(" Answer yes or no.") for q in asked)
+    assert d["restore"] is True and abs(d["p_any4"] - 0.9) < 1e-9 and d["restore_other_rule"] is False
+    assert d["decide_parsed"] and d["decide_prompt_tokens"] == 500

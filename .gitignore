@@ -3,6 +3,9 @@ data/vstar_bench/
 data/hrbench/
 data/mmerw/
 data/cache/
+# E6 degraded images from the shared Drive zips (scripts/e6r_data.sh downloads, extracts, deletes)
+data/e6_zips/
+data/e6_degraded/
 weights/
 # upstream code is cloned, not versioned (scripts/setup_third_party.sh)
 third_party/

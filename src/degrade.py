@@ -24,6 +24,9 @@ DEGRADATIONS = list(LEVELS)
 # which degradation "family" each one belongs to (for tool matching / probe labels)
 FAMILY = {"lowres": "lowres", "gauss_blur": "blur", "motion_blur": "blur", "noise": "noise",
           "lowlight": "lowlight", "jpeg": "jpeg", "clean": "clean"}
+# E6 types: images are pre-made by a teammate's degrade code (explore/e6_export.py on the e6 branch) and
+# read from disk with run.py --image_root; only their families are needed here.
+FAMILY.update({"defocus_blur": "blur", "haze_veil": "haze", "rain": "rain"})
 
 
 def _rng(key):

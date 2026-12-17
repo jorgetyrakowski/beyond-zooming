@@ -91,3 +91,15 @@ DECIDE_LR_QUESTION = ("Is this image too low in resolution to read its text reli
                       "Answer with the option's letter from the given choices directly.")
 DECIDE_QLR_TMPL = ("You will be asked: {question} Would upscaling the image to a higher resolution first help you "
                    "answer it? Answer with the option's letter from the given choices directly.")
+
+# E6R: four per-type yes/no questions (the E6 wording) and one generic question listing the four types.
+# p(yes) is read from the first token's logprobs; any4 = max over the four types, gen = the generic one.
+E6R_YN_SUFFIX = " Answer yes or no."
+E6R_YN_QUESTIONS = {
+    "lowlight": "Is this image too dark or underexposed?",
+    "blur": "Is this image blurry or out of focus?",
+    "haze": "Is this image covered by haze or fog, a grey low-contrast veil?",
+    "rain": "Are there rain streaks over this image?",
+    "generic": ("Is this image affected by any of these degradations: low light (too dark), blur (out of focus), "
+                "haze or fog, or rain streaks?"),
+}

@@ -136,6 +136,24 @@ def crop_for_model(img):
     return img.resize((nw, nh), Image.BICUBIC)
 
 
+def degraded_path(image_root, bench, sid, degradation, severity):
+    """Pre-made degraded image: <image_root>/<bench>/<deg><sev>/<id with non-word chars as _>.png (E6 export layout)."""
+    return os.path.join(image_root, bench, f"{degradation}{severity}", re.sub(r"[^\w]", "_", sid) + ".png")
+
+
+def load_degraded(sample, deg, sev, cfg, clean=None):
+    """The degraded whole image: read from --image_root if given (and the version is not clean), else
+    synthesised with degrade.apply. A pre-made image must have the clean image's size."""
+    clean = clean if clean is not None else Image.open(sample.image_path).convert("RGB")
+    root = getattr(cfg, "image_root", None)
+    if root and deg not in (None, "clean", "none") and sev:
+        img = Image.open(degraded_path(root, cfg.bench, sample.id, deg, sev)).convert("RGB")
+        if img.size != clean.size:
+            raise ValueError(f"pre-made image {img.size} != clean {clean.size} for {sample.id}")
+        return img
+    return degrade.apply(clean, deg, sev, key=sample.id)
+
+
 async def _restore(tool, img, whole_image=False, kernel=None):
     async with _restore_lock:
         t0 = time.time()
@@ -253,7 +271,7 @@ class Episode:
         cfg, s = self.cfg, self.s
         t_start = time.time()
         clean = Image.open(s.image_path).convert("RGB")
-        full = degrade.apply(clean, self.deg, self.sev, key=s.id)
+        full = load_degraded(s, self.deg, self.sev, cfg, clean)
         self.degraded = full
         self.kernel = degrade.kernel(self.deg, self.sev, s.id, full.size)
         tool = None
@@ -287,6 +305,8 @@ class Episode:
             cache = global_cache_path(s.id, self.deg, self.sev, tool)
             if os.path.exists(cache):
                 full = Image.open(cache).convert("RGB")
+            elif tool in restorers.CACHE_ONLY:
+                raise FileNotFoundError(f"{tool} runs out of process; missing cache {cache}")
             else:
                 full, dt = await _restore(tool, full, whole_image=True, kernel=self.kernel)
                 # global baseline restores the whole image back to its ORIGINAL resolution (never larger)
@@ -401,7 +421,7 @@ async def probe(client, model, sample, cfg, work_dir, region="full"):
     """E5a: ask the model which degradation affects the image (or the GT target crop)."""
     os.makedirs(work_dir, exist_ok=True)
     deg, sev = degrade.resolve(cfg.degradation, cfg.severity, sample.id)
-    full = degrade.apply(Image.open(sample.image_path).convert("RGB"), deg, sev, key=sample.id)
+    full = load_degraded(sample, deg, sev, cfg)
     if region == "target" and sample.meta.get("bbox"):
         # V* bbox = [x, y, w, h] in original pixels; rescale if the image was downsampled
         x, y, w, h = sample.meta["bbox"][0]
@@ -418,7 +438,9 @@ async def probe(client, model, sample, cfg, work_dir, region="full"):
     return txt, opts, labels
 
 
-DECIDE_VARIANTS = ("yn", "qyn", "probe6", "yn_lr", "qyn_lr", "probe6_lr", "yn_c2048", "qyn_c2048")
+DECIDE_VARIANTS = ("yn", "qyn", "probe6", "yn_lr", "qyn_lr", "probe6_lr", "yn_c2048", "qyn_c2048", "e6any4", "e6gen")
+# E6R variants: the same five yes/no queries; restore iff p(yes) > threshold for max(four types) or the generic one
+E6R_VARIANTS = {"e6any4": "any4", "e6gen": "gen"}
 # probe6 variants: the E5a 6-way probe; restore iff the predicted family is the target family
 PROBE_TARGET = {"probe6": "blur", "probe6_lr": "lowres"}
 
@@ -467,10 +489,69 @@ def parse_decision(text, options, labels, variant):
     return (label == PROBE_TARGET[variant]) if variant in PROBE_TARGET else (label == "restore"), True
 
 
+def p_yes(top_logprobs):
+    """P(yes) / (P(yes) + P(no)) over the first token's top logprobs (case and spaces ignored), and the
+    yes+no mass. None if neither appears. `top_logprobs` = [(token, logprob), ...]."""
+    y = n = 0.0
+    for tok, lp in top_logprobs:
+        w = tok.strip().lower()
+        if w == "yes":
+            y += math.exp(lp)
+        elif w == "no":
+            n += math.exp(lp)
+    return (y / (y + n) if y + n > 0 else None), y + n
+
+
+def e6r_restore(p, rule, threshold=0.5):
+    """E6R decision from the per-question p(yes) dict: any4 = max of the four types, gen = generic.
+    Returns (restore, score, parsed); a missing p(yes) counts as 0 and marks the decision unparsed."""
+    keys = ["lowlight", "blur", "haze", "rain"] if rule == "any4" else ["generic"]
+    vals = [p.get(k) for k in keys]
+    score = max(v or 0.0 for v in vals)
+    return score > threshold, score, all(v is not None for v in vals)
+
+
+async def decide_e6r(client, model, img, path, variant, threshold):
+    """Five single-turn yes/no queries on the same image (image first, so queries 2-5 reuse the prefix cache)."""
+    img.save(path, compress_level=1)
+    url = "file://" + os.path.abspath(path)
+
+    async def ask(q):
+        return await client.chat.completions.create(
+            model=model, temperature=0.0, max_tokens=1, logprobs=True, top_logprobs=20,
+            messages=[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}},
+                                                   {"type": "text", "text": q + prompts.E6R_YN_SUFFIX}]}])
+    t0 = time.time()
+    keys = list(prompts.E6R_YN_QUESTIONS)
+    first = await ask(prompts.E6R_YN_QUESTIONS[keys[0]])
+    rest = await asyncio.gather(*[ask(prompts.E6R_YN_QUESTIONS[k]) for k in keys[1:]])
+    resps = [first] + list(rest)
+    p, mass, text = {}, {}, {}
+    for k, r in zip(keys, resps):
+        c = r.choices[0]
+        p[k], mass[k] = p_yes([(t.token, t.logprob) for t in c.logprobs.content[0].top_logprobs])
+        text[k] = c.message.content or ""
+    rule = E6R_VARIANTS[variant]
+    restore, score, parsed = e6r_restore(p, rule, threshold)
+    other = e6r_restore(p, "gen" if rule == "any4" else "any4", threshold)
+    return {"decide_prompt": variant, "decide_text": text, "decide_p_yes": p, "decide_mass": mass,
+            "decide_score": score, "decide_threshold": threshold, "decide_parsed": parsed, "restore": restore,
+            "p_any4": e6r_restore(p, "any4")[1], "p_gen": e6r_restore(p, "gen")[1],
+            "restore_other_rule": other[0],
+            "decide_prompt_tokens": sum(r.usage.prompt_tokens for r in resps),
+            "decide_first_prompt_tokens": first.usage.prompt_tokens,
+            "decide_completion_tokens": sum(r.usage.completion_tokens for r in resps),
+            "decide_time": time.time() - t0, "decide_input_size": list(img.size)}
+
+
 async def decide(client, model, sample, cfg, img, work_dir):
     """Stage 1 of self_global: ask whether the whole image should be restored. `img` = the degraded whole
     image after to_model_size (what DeepEyes would see). The caller owns (and cleans up) work_dir."""
     variant = getattr(cfg, "decide_prompt", "yn")
+    if variant in E6R_VARIANTS:
+        os.makedirs(work_dir, exist_ok=True)
+        return await decide_e6r(client, model, img, os.path.join(work_dir, "decide.png"), variant,
+                                getattr(cfg, "decide_threshold", 0.5))
     question, opts, labels = decide_query(variant, sample)
     side = split_canon(variant)[1]
     if side:
@@ -488,7 +569,7 @@ async def decide(client, model, sample, cfg, img, work_dir):
 async def decide_only(client, model, sample, cfg, work_dir):
     """`decide` policy: stage 1 alone, no episode."""
     deg, sev = degrade.resolve(cfg.degradation, cfg.severity, sample.id)
-    full = degrade.apply(Image.open(sample.image_path).convert("RGB"), deg, sev, key=sample.id)
+    full = load_degraded(sample, deg, sev, cfg)
     try:
         return await decide(client, model, sample, cfg, to_model_size(full), work_dir)
     finally:

@@ -36,6 +36,8 @@ def cond_name(a):
         pol += f"-{a.decide_prompt}-{a.tool}"
     if a.policy == "decide":
         pol += f"-{a.decide_prompt}"
+    if a.policy in ("self_global", "decide") and getattr(a, "decide_threshold", 0.5) != 0.5:
+        pol += f"-t{a.decide_threshold:g}"
     if a.policy == "hybrid_global":
         pol += f"-{a.decide_prompt}-{a.sr_tool}-{a.tool}"
     if getattr(a, "crop_tool", None):
@@ -48,6 +50,8 @@ def cond_name(a):
         pol += f"-{a.probe_region}"
     if getattr(a, "agent", "deepeyes") != "deepeyes":
         pol += f"+{a.agent}"
+    if getattr(a, "ids_file", None):
+        pol += "+ids-" + os.path.splitext(os.path.basename(a.ids_file))[0]
     return f"{a.bench}__{deg}__{pol}"
 
 
@@ -65,6 +69,9 @@ async def main(a):
     client = AsyncOpenAI(api_key="EMPTY", base_url=a.api_url, timeout=1800)
     model = a.model or (await client.models.list()).data[0].id
     samples = data.load(a.bench, keep_order=a.keep_order, n=a.n)
+    if a.ids_file:
+        keep = {l.strip() for l in open(a.ids_file) if l.strip()}
+        samples = [s for s in samples if s.id in keep]
     out_dir = os.path.join(ROOT, "results", a.tag)
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, cond_name(a) + f"__{os.path.basename(model.rstrip('/'))}.jsonl")
@@ -166,6 +173,9 @@ def check_args(a):
     """Argument combinations argparse cannot express; returns an error message or None."""
     if a.policy in ("self_global", "hybrid_global") and a.tool in (None, "identity"):
         return f"--policy {a.policy} requires --tool (e.g. deblur_motion)"
+    if (a.severity and a.degradation not in (None, "clean", "none") and not a.degradation.startswith("mixed")
+            and a.degradation.split("+")[0] not in agent.degrade.FUNCS and not a.image_root):
+        return f"--degradation {a.degradation} has no synthesiser here: give --image_root (pre-made images)"
     if a.policy == "hybrid_global" and not a.rules_path:
         return "--policy hybrid_global requires --rules_path (its short_side_max is the size rule)"
     return None
@@ -193,6 +203,11 @@ def build_parser():
     p.add_argument("--probe_region", default="full", choices=["full", "target"])
     p.add_argument("--decide_prompt", default="yn", choices=list(agent.DECIDE_VARIANTS),
                    help="stage-1 decision prompt for self_global / decide")
+    p.add_argument("--decide_threshold", type=float, default=0.5,
+                   help="e6any4 / e6gen: restore iff p(yes) > threshold")
+    p.add_argument("--image_root", default=None,
+                   help="read degraded images from <root>/<bench>/<deg><sev>/<id>.png instead of synthesising them")
+    p.add_argument("--ids_file", default=None, help="only run the sample ids listed in this file (one per line)")
     p.add_argument("--agent", default="deepeyes", choices=["deepeyes", "plain"],
                    help="plain: single-turn answer, no system prompt, no tools (base models)")
     p.add_argument("--max_turns", type=int, default=10)

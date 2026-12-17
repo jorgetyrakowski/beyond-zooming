@@ -323,6 +323,9 @@ def _to_cpu():
 
 
 NEEDS_KERNEL = {"deblur_dpir"}
+# Restorers that run in their own environment (scripts/foundir_restore.py fills the global cache);
+# episodes only read their outputs and never call them in-process.
+CACHE_ONLY = {"foundir"}
 
 
 def apply(name, img, whole_image=False, kernel=None):
