@@ -16,9 +16,10 @@ POLS = ["decide-e6any4", "none", "global-foundir"]
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--type", required=True)
+    ap.add_argument("--sets", nargs="+", default=[f"{b}:{s}" for b, s in SETS], help="e.g. vstar:3")
     a = ap.parse_args()
     ok = True
-    for b, s in SETS:
+    for b, s in [(x.split(":")[0], int(x.split(":")[1])) for x in a.sets]:
         for pol in POLS:
             p = os.path.join(ROOT, "results", "e6r", f"{b}__{a.type}{s}__{pol}__deepeyes.jsonl")
             recs = [json.loads(l) for l in open(p)] if os.path.exists(p) else []

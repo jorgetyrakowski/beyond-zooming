@@ -27,10 +27,11 @@ def stem(sid):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--type", required=True)
+    ap.add_argument("--sets", nargs="+", default=[f"{b}:{s}" for b, s in SETS], help="e.g. vstar:3")
     ap.add_argument("--root", default=os.path.join(ROOT, "data", "e6_degraded"))
     a = ap.parse_args()
     bad = 0
-    for bench, sev in SETS:
+    for bench, sev in [(x.split(":")[0], int(x.split(":")[1])) for x in a.sets]:
         samples = data.load(bench)
         d = os.path.join(a.root, bench, f"{a.type}{sev}")
         files = {f[:-4] for f in os.listdir(d) if f.endswith(".png")}
