@@ -5,7 +5,7 @@
 # severities 2 and 3. Policies (any4 / gen / never / always / oracle) are composed from full runs in
 # explore/e6r_analyze.py. One block per type, so each zip is downloaded, used and deleted in turn:
 #   PRINT=1 TYPE=defocus_blur bash explore/e6r.sh > queues/e6r_defocus_blur.txt
-#   PRINT=1 TYPE=clean bash explore/e6r.sh > queues/e6r_clean.txt   (after all types: clean false alarms)
+#   PRINT=1 TYPE=clean bash explore/e6r.sh > queues/e6r_clean.txt   (clean false alarms; needs no download)
 source "$(dirname "${BASH_SOURCE[0]}")/../scripts/experiment.sh"
 SETS="mmerw_ocr:2 vstar:2 vstar:3"
 # concurrency: the 5 decision queries of an image share its prefix-cached tokens, but the KV cache holds only
@@ -27,7 +27,8 @@ if [ "$T" = clean ]; then
   exit 0
 fi
 R="--image_root data/e6_degraded --degradation $T"
-shell bash scripts/e6r_data.sh get $T
+# if the download fails (Drive quota), stop the queue: the runs below would only log missing-image errors
+shell bash scripts/e6r_data.sh get $T "||" systemctl --user stop mai-queue
 # 1) stage-1 decisions (one record has both rules)   2) never restore
 for bs in $SETS; do run $CD $R --bench ${bs%:*} --severity ${bs#*:} --policy decide --decide_prompt e6any4; done
 for bs in $SETS; do run $C $R --bench ${bs%:*} --severity ${bs#*:} --policy none; done
