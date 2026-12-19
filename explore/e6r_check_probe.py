@@ -6,6 +6,7 @@ settings). Identical images give near-identical p(yes) (defocus, downloaded zip:
   python explore/e6r_check_probe.py --type rain --sets vstar:3     # exit 0 only if every set agrees
 """
 import argparse
+import glob
 import json
 import os
 import subprocess
@@ -33,6 +34,8 @@ def main():
         theirs = {r["id"]: r for r in map(json.loads, txt.splitlines())
                   if r.get("deg") == a.type and r.get("sev") == sev and "yn" in r}
         p = os.path.join(ROOT, "results", "e6r", f"{bench}__{a.type}{sev}__decide-e6any4__deepeyes.jsonl")
+        if not os.path.exists(p):  # a run restricted with run.py --ids_file
+            p = (glob.glob(p.replace("__deepeyes.jsonl", "+ids-*__deepeyes.jsonl")) or [p])[0]
         ours = {r["id"]: r for r in map(json.loads, open(p))}
         ids = [i for i in ours if i in theirs]
         for q in QUESTIONS:

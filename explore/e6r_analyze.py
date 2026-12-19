@@ -27,6 +27,7 @@ QUESTIONS = ["lowlight", "blur", "haze", "rain", "generic"]
 SETS = [("mmerw_ocr", 2), ("vstar", 2), ("vstar", 3)]
 CLEAN_NONE = {"mmerw_ocr": "e1/mmerw_ocr__clean__none", "vstar": "e0/vstar__clean__none"}
 THR = 0.5
+SUBSETS = ("+ids-ocr300",)  # the pool is then the ids common to all versions
 
 
 def load(rel):
@@ -47,7 +48,9 @@ def collect(bench, sev):
     """{version: {'decide','none','global': {id: rec} or None}} for the versions with a decide run."""
     out = {}
     for v in ["clean"] + TYPES:
-        d = {k: load(rel) for k, rel in files(bench, sev, v).items()}
+        # a run restricted to a subset (run.py --ids_file, e.g. the 300-question OCR subset) when no full run exists
+        d = {k: next((x for x in (load(rel + suf) for suf in ("",) + SUBSETS) if x is not None), None)
+             for k, rel in files(bench, sev, v).items()}
         if d["decide"] is not None:
             out[v] = d
     return out

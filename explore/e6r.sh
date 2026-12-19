@@ -11,6 +11,9 @@ SETS=${SETS:-"mmerw_ocr:2 vstar:2 vstar:3"}   # e.g. SETS="vstar:3" for a single
 # DATA=regen: regenerate the images locally with the teammate's degrade.py (scripts/e6r_regen.py) instead of
 # downloading the zip (Drive quota); the stage-1 p(yes) is then checked against the teammate's E6 probe.
 DATA=${DATA:-zip}
+# IDS=<file>: restrict the runs and FoundIR to these sample ids (e.g. results/e6r/ocr300.txt, the teammate's E6
+# 300-question OCR subset); file names get +ids-<name>
+I=${IDS:+--ids_file $IDS}
 # concurrency: the 5 decision queries of an image share its prefix-cached tokens, but the KV cache holds only
 # ~48k tokens (~3 large OCR images): at 6 images in flight the cached image is evicted (45% hit rate, 14 s/image);
 # at 2 it is reused (81%, 2.5 s/image). Episodes: 3 and 6 are equally fast (10 s/episode on OCR), 2 is slower.
@@ -38,14 +41,14 @@ else
   shell bash scripts/e6r_data.sh get $T "||" systemctl --user stop mai-queue
 fi
 # 1) stage-1 decisions (one record has both rules)   2) never restore
-for bs in $SETS; do run $CD $R --bench ${bs%:*} --severity ${bs#*:} --policy decide --decide_prompt e6any4; done
+for bs in $SETS; do run $CD $R --bench ${bs%:*} --severity ${bs#*:} --policy decide --decide_prompt e6any4 $I; done
 [ "$DATA" = regen ] && shell "$PY" explore/e6r_check_probe.py --type $T --sets $SETS "||" systemctl --user stop mai-queue
-for bs in $SETS; do run $C $R --bench ${bs%:*} --severity ${bs#*:} --policy none; done
+for bs in $SETS; do run $C $R --bench ${bs%:*} --severity ${bs#*:} --policy none $I; done
 # 3) GPU window: FoundIR on every degraded image   4) always restore
 for bs in $SETS; do
   shell bash scripts/gpu_window.sh --foundir scripts/foundir_restore.py --src_dir data/e6_degraded/${bs%:*}/$T${bs#*:} \
-    --dst_dir data/cache/global/foundir/$T${bs#*:}
+    --dst_dir data/cache/global/foundir/$T${bs#*:} $I
 done
-for bs in $SETS; do run $C $R --bench ${bs%:*} --severity ${bs#*:} --policy global --tool foundir; done
+for bs in $SETS; do run $C $R --bench ${bs%:*} --severity ${bs#*:} --policy global --tool foundir $I; done
 # 5) delete the images and the FoundIR outputs once every run above is complete
-shell "$PY" explore/e6r_check_runs.py --type $T --sets $SETS "&&" bash scripts/e6r_data.sh rm $T
+shell "$PY" explore/e6r_check_runs.py --type $T --sets $SETS $I "&&" bash scripts/e6r_data.sh rm $T
