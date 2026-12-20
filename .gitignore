@@ -28,3 +28,4 @@ __pycache__/
 # visual grids of benchmark images (dataset licences: regenerate with explore/e0_check_restorers.py)
 results/check_restorers/*.jpg
 results/zoom_examples/
+data/e6_teammate_degrade.py

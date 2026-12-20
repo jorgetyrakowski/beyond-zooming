@@ -1,0 +1,7 @@
+vstar/direct_attributes/sa_29509
+vstar/direct_attributes/sa_3568
+vstar/direct_attributes/sa_7347
+vstar/relative_position/sa_40977
+vstar/relative_position/sa_57152
+vstar/relative_position/sa_59351
+vstar/relative_position/sa_65606
