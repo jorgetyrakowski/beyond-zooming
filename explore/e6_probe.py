@@ -102,6 +102,9 @@ async def main(a):
     client = AsyncOpenAI(api_key="EMPTY", base_url=a.api_url, timeout=1800)
     model = a.model or (await client.models.list()).data[0].id
     samples = data.load_mmerw_ocr(n=a.n) if a.bench == "mmerw_ocr" else data.load(a.bench, n=a.n)
+    if a.ids:
+        keep = set(open(a.ids).read().split())
+        samples = [s for s in samples if s.id in keep]
     out_dir = os.path.join(ROOT, "results", a.tag)
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, f"{a.bench}__probe__{os.path.basename(model.rstrip('/'))}.jsonl")
@@ -154,6 +157,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--bench", default="vstar", choices=["vstar", "mmerw_ocr"])
     p.add_argument("--n", type=int, default=None, help="vstar: first n; mmerw_ocr: stratified n (300 is a subset of 1000)")
+    p.add_argument("--ids", default=None, help="file of sample ids: probe only these")
     p.add_argument("--conds", nargs="+", required=True)
     p.add_argument("--formats", nargs="+", default=["mc11", "yn"], choices=["mc11", "yn"])
     p.add_argument("--concurrency", type=int, default=8)

@@ -405,3 +405,7 @@ def apply(name, img, whole_image=False, kernel=None):
                     _t.sleep(2)
     finally:
         _cap = CROP_CAP
+
+
+from src import restorers_e7  # noqa: E402  (E7 restorers for the E6 types; uses the helpers above)
+TOOLS.update(restorers_e7.TOOLS)

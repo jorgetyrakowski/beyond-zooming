@@ -13,6 +13,9 @@ DEGRADATION_TYPES = ["low_resolution", "blur", "noise", "low_light", "jpeg_artif
 # Typed restoration tool (point 5: the model also decides *which* restoration).
 RESTORE_TOOL_TYPED = ('{"type":"function","function":{"name":"image_restore_tool","description":"Restore a region of the image whose visual quality is too poor to answer the question. It crops the region given by the bounding box and removes the specified type of degradation, returning an enhanced version with recovered details. Use it when a zoomed-in region is still unclear.","parameters":{"type":"object","properties":{' + _BBOX_PARAM + ',"degradation":{"type":"string","enum":["low_resolution","blur","noise","low_light","jpeg_artifacts"],"description":"The type of degradation affecting the region: low_resolution (too few pixels, pixelated), blur (out of focus or motion blur), noise (grainy random speckles), low_light (too dark, underexposed), jpeg_artifacts (blocky compression artifacts)."},"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox_2d","degradation"]}}}')
 
+# E7: the typed tool over the E6 degradation types (descriptions follow the E6 probe options).
+RESTORE_TOOL_TYPED7 = ('{"type":"function","function":{"name":"image_restore_tool","description":"Restore a region of the image whose visual quality is too poor to answer the question. It crops the region given by the bounding box and removes the specified type of degradation, returning an enhanced version with recovered details. Use it when a zoomed-in region is still unclear.","parameters":{"type":"object","properties":{' + _BBOX_PARAM + ',"degradation":{"type":"string","enum":["low_light","overexposure","blur","haze","rain","snow","underwater"],"description":"The type of degradation affecting the image: low_light (too dark, underexposed), overexposure (too bright, washed-out highlights), blur (out of focus or motion blur), haze (grey, low-contrast veil of haze or fog), rain (rain streaks over the image), snow (snowflakes over the image), underwater (blue-green color cast, red colors lost)."},"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox_2d","degradation"]}}}')
+
 
 def system_prompt(tools):
     return """You are a helpful assistant.
@@ -60,6 +63,8 @@ def build(mode):
         return system_prompt([ZOOM_TOOL, RESTORE_TOOL_GENERIC]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
     if mode == "restore_typed":
         return system_prompt([ZOOM_TOOL, RESTORE_TOOL_TYPED]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
+    if mode == "restore_typed7":
+        return system_prompt([ZOOM_TOOL, RESTORE_TOOL_TYPED7]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
     raise ValueError(mode)
 
 

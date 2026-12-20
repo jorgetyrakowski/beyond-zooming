@@ -36,3 +36,6 @@ data/e6_hard.zip
 reports/**/build/
 # E6 galleries show benchmark images (dataset licences: regenerate with explore/e6_gallery.py)
 results/figures/e6_gallery_*.png
+# E7 pipeline state: B2 restoration queue (local paths) and the OCR-700 decisions marker
+results/*/defer_queue.jsonl
+results/*/*.full

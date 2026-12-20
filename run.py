@@ -57,6 +57,9 @@ async def main(a):
     client = AsyncOpenAI(api_key="EMPTY", base_url=a.api_url, timeout=1800)
     model = a.model or (await client.models.list()).data[0].id
     samples = data.load(a.bench, keep_order=a.keep_order, n=a.n)
+    if a.ids:  # a subset that a later run without --ids extends in the same result file
+        keep = set(open(a.ids).read().split())
+        samples = [s for s in samples if s.id in keep]
     out_dir = os.path.join(ROOT, "results", a.tag)
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, cond_name(a) + f"__{os.path.basename(model.rstrip('/'))}.jsonl")
@@ -67,6 +70,9 @@ async def main(a):
     print(f"[run] {out_path}: {len(done)} done, {len(todo)} to go", flush=True)
     a.rules = rules.load_rules(a.rules_path)
     a.box_map = load_box_map(a.box_from) if a.box_from else None
+    a.decisions = json.load(open(a.decisions)) if a.decisions else None
+    a.defer_queue = os.path.join(out_dir, "defer_queue.jsonl")
+    deferred = []
     sem = asyncio.Semaphore(a.concurrency)
     fout = open(out_path, "a")
     t0, n_done = time.time(), 0
@@ -96,6 +102,9 @@ async def main(a):
                 rec["correct"] = rec["pred_family"] == fam
             else:
                 log = await agent.Episode(client, model, s, a, wd).run()
+                if log["status"] == "deferred":  # B2: restoration queued; resume after precomputing it
+                    deferred.append(s.id)
+                    return
                 if any(k in log["status"] for k in INFRA_ERRORS):
                     # server problem, not a model failure: do not record (resume retries it)
                     infra_errors.append(log["status"])
@@ -117,6 +126,8 @@ async def main(a):
 
     await asyncio.gather(*[one(s) for s in todo])
     fout.close()
+    if deferred:
+        print(f"[run] {len(deferred)} episodes deferred (restorations queued in {a.defer_queue})", flush=True)
     recs = [json.loads(l) for l in open(out_path)]
     acc, lo, hi = scoring.bootstrap_ci([r["correct"] for r in recs])
     unparsed = sum(r["pred_letter"] is None for r in recs) / len(recs)
@@ -139,7 +150,10 @@ if __name__ == "__main__":
     p.add_argument("--severity", type=int, default=0)
     p.add_argument("--policy", default="none",
                    choices=["none", "forced", "oracle", "rule", "clean_crop", "global", "prompt_generic", "prompt_typed",
-                            "placebo", "probe", "rule_global"])
+                            "placebo", "probe", "rule_global", "probe_global", "prompt_typed7",
+                            "prompt_typed7_global", "placebo7"])
+    p.add_argument("--ids", default=None, help="file with one sample id per line: run only these")
+    p.add_argument("--decisions", default=None, help="probe_global: json {id|cond: family or null}")
     p.add_argument("--tool", default="identity")
     p.add_argument("--restore_impl", default="oracle", help="implementation behind the generic restore tool")
     p.add_argument("--return_both", action="store_true", help="return original + restored crop")
