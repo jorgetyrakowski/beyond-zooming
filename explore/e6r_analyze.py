@@ -29,7 +29,7 @@ CLEAN_NONE = {"mmerw_ocr": "e1/mmerw_ocr__clean__none", "vstar": "e0/vstar__clea
 THR = 0.5
 # runs restricted with run.py --ids_file (file suffix -> id list). If a set has any such run, every run of that
 # set is cut to the subset, so all versions share the same questions (--full: ignore subset runs).
-SUBSETS = {"+ids-ocr300": "results/e6r/ocr300.txt"}
+SUBSETS = ("+ids-ocr300", "+ids-ocr700")  # restricted runs (run.py --ids_file); together they can make up a full set
 FULL = False
 
 
@@ -48,28 +48,41 @@ def files(bench, sev, v):
 
 
 def collect(bench, sev):
-    """{version: {'decide','none','global': {id: rec} or None}} for the versions with a decide run."""
-    out, used = {}, set()
-    sufs = ("",) if FULL else ("",) + tuple(SUBSETS)
+    """{version: {'decide','none','global': {id: rec} or None}} for the versions with a decide run.
+
+    A run may be split over several files (a full run and/or runs restricted with --ids_file, e.g. the 300-question
+    OCR subset and its 700-question complement): their records are merged. Unless --full, every run of the set is
+    then cut to the questions that have all cells (decide and none for every version, global for every degraded
+    version that has a global run), so all versions share the same questions. --full reads full runs only, no cut."""
+    out, used = {}, []
+    sufs = ("",) if FULL else ("",) + SUBSETS
     for v in ["clean"] + TYPES:
         d = {}
         for k, rel in files(bench, sev, v).items():
-            d[k] = None
-            for suf in sufs:  # a full run first, else a subset run
+            recs = None
+            for suf in sufs:
                 x = load(rel + suf)
                 if x is not None:
-                    d[k] = x
-                    used |= {suf} - {""}
-                    break
+                    recs = {**x, **(recs or {})}  # earlier files (the full run) win on duplicates
+                    if suf and suf not in used:
+                        used.append(suf)
+            d[k] = recs
         if d["decide"] is not None:
             out[v] = d
-    for suf in used:
-        keep = {l.strip() for l in open(os.path.join(ROOT, SUBSETS[suf])) if l.strip()}
-        for d in out.values():
-            for k in d:
-                if d[k] is not None:
-                    d[k] = {i: r for i, r in d[k].items() if i in keep}
-    return out, sorted(used)
+    if FULL or not out:
+        return out, []
+    keep = None
+    for v, d in out.items():
+        kinds = ["decide", "none"] + (["global"] if v != "clean" and d["global"] is not None else [])
+        for k in kinds:
+            ids = set(d[k] or {})
+            keep = ids if keep is None else keep & ids
+    cut = any(d[k] is not None and set(d[k]) - keep for v, d in out.items() for k in d if not (v == "clean" and k == "global"))
+    for d in out.values():
+        for k in d:
+            if d[k] is not None:
+                d[k] = {i: r for i, r in d[k].items() if i in keep}
+    return out, (used if cut or used else [])
 
 
 def auroc(pos, neg):
@@ -142,8 +155,8 @@ def report(pr):
         vers = list(D)
         pr(f"\n## {bench} severity {sev} (decisions: n = {len(ids)} questions x {len(vers)} versions: {', '.join(vers)})\n")
         if used:
-            pr(f"All runs of this set cut to the subset {', '.join(SUBSETS[u] for u in used)} "
-               "(some types were run on it only).\n")
+            pr(f"Runs merged from restricted runs ({', '.join(used)}); every version cut to the {len(ids)} questions "
+               "that have all cells.\n")
 
         # 1) detection
         pr("### Detection: p(yes) > 0.5\n")
