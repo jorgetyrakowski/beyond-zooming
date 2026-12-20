@@ -1,0 +1,319 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage{fontspec}
+% Noto Sans CJK collection: face 3 is Traditional Chinese.
+\setmainfont{NotoSansCJK}[Path=/usr/share/fonts/opentype/noto/, Extension=.ttc, UprightFont=*-Regular, BoldFont=*-Bold, FontIndex=3]
+\setmonofont{NimbusMonoPS}[Path=/usr/share/fonts/opentype/urw-base35/, Extension=.otf, UprightFont=*-Regular, BoldFont=*-Bold, Scale=0.95]
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip = 0pt plus 1pt
+\input{style}
+\definecolor{missred}{HTML}{B03A2E}
+\newcommand{\miss}[1]{\textcolor{missred}{#1}}
+\renewcommand{\footertext}{beyond-zooming / 實驗 E7 報告（每種劣化一個 restorer）}
+\renewcommand{\figurename}{圖}
+\renewcommand{\tablename}{表}
+\crefname{figure}{圖}{圖}
+\crefname{table}{表}{表}
+\crefname{section}{第}{第}
+\creflabelformat{section}{#2#1 節#3}
+
+\begin{document}
+\reporttitle{實驗 E7：每種劣化配一個 restorer，對 DeepEyes 有幫助嗎？}
+{7 種劣化 $\times$ 5 種策略，V* 與 MME-RealWorld OCR 的 severity 2，以及 V* 的 severity 3 $\cdot$ Yi-Hsiang Ho，Team 11 $\cdot$ 2026-12-20}
+
+\tlbox{\textbf{TL;DR.}
+我替 E6 的 7 種劣化各配一個 restorer，並比較兩種觸發方式。
+由系統根據 E6 的 yes/no 探測決定類型，在 DeepEyes 看圖之前先還原整張圖，兩個 benchmark 的準確率都顯著上升。
+這種觸發方式和知道真實類型的 oracle 一樣好。}
+\tlbox{讓 DeepEyes 自己把 restorer 當成工具呼叫，準確率沒有改變，和一個什麼都不做的工具一樣。
+模型呼叫工具時會說對類型，但大多數類型只有 11 到 51\% 的劣化圖會呼叫工具。
+即使呼叫且說對類型，最多也只提升 1.4 分，而 oracle 在同一批題目上提升 3 到 4 分。}
+\tlbox{提升的幅度跟著劣化造成的準確率損失走。
+Defocus 模糊和嚴重低光提升最多，最高約 18 分。
+幾乎不掉分的類型，例如 severity 2 的霧或 OCR 上的大部分類型，就沒有提升。
+過曝是例外：它在 V* 上掉 10 到 18 分，但任何還原都救不回來。}
+
+\section{實驗設定}
+E6 發現，只要針對每一種劣化分別問，DeepEyes 都認得出這 7 種劣化。
+E7 問的是：每種劣化配一個 restorer，能不能把這個偵測能力轉成更高的準確率。
+\Cref{tab:restorers} 列出各個 restorer，\cref{fig:examples} 是它們在同一個場景上的效果。
+每種劣化我從 1 到 4 個近期的候選模型中，用 30 張 V* severity 2 影像的 PSNR 挑出一個。
+這 30 張也是測試影像，但挑選只看影像品質，沒有看答題準確率。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}l Y c c@{}}
+    \toprule
+    劣化 & Restorer（訓練資料） & PSNR 還原前 $\rightarrow$ 後（dB） & 每張秒數 \\
+    \midrule
+    低光 & HVI-CIDNet \cite{cidnet}（LOL \cite{lol}） & 7.0 $\rightarrow$ 20.1 & 1.2 \\
+    過曝 & HVI-CIDNet（SICE \cite{sice}） & 11.0 $\rightarrow$ 17.3 & 1.2 \\
+    Defocus 模糊 & Restormer \cite{restormer}（DPDD \cite{dpdd}） & 22.0 $\rightarrow$ 23.7 & 1.7 \\
+    霧 & DEA-Net \cite{deanet}（RESIDE 戶外 \cite{reside}） & 12.9 $\rightarrow$ 30.3 & 0.6 \\
+    雨 & Restormer（Rain13K） & 20.3 $\rightarrow$ 25.6 & 1.7 \\
+    雪 & OneRestore \cite{onerestore}（Snow100K \cite{snow100k}） & 20.6 $\rightarrow$ 23.5 & 0.8 \\
+    水下 & 紅色通道補償加灰色世界 \cite{ancuti}，不需訓練 & 15.8 $\rightarrow$ 20.1 & 0.3 \\
+    \bottomrule
+  \end{tabularx}
+  \caption{\textbf{Restorer 列表。} PSNR 以乾淨影像為準，用 30 張 V* severity 2 影像計算。時間是在一張 RTX 4090 上處理一整張 V* 影像。}
+  \label{tab:restorers}
+\end{table}
+
+五種策略決定何時還原、怎麼還原：
+\begin{itemize}
+  \item Oracle：每張圖都用真實類型的 restorer 還原。這是偵測完全正確時的上限。
+  \item 設計 A：先問 E6 的 7 個 yes/no 問題（「這張圖有沒有 X？」）。如果有答案超過門檻，就用該類型的 restorer 還原整張圖，再讓 DeepEyes 回答；否則維持原圖。門檻設定成最多只讓 5\% 的乾淨圖通過。
+  \item B1：在 zoom 工具旁邊給 DeepEyes 一個還原工具。DeepEyes 自己決定何時呼叫，並說出劣化類型。工具只還原 DeepEyes 框出來的區域。
+  \item B2：同一個工具，但還原整張圖。工具回傳從還原圖切出的方框，之後的 zoom 也從還原圖切。對話中的第一張圖仍然是劣化圖。
+  \item Placebo：和 B1 一樣的工具，但回傳原本的區域、不做任何改變。用來量測新工具和新 prompt 本身的影響。
+\end{itemize}
+
+資料是 V* \cite{vstar}（191 題）和 MME-RealWorld OCR \cite{mmerw}（1000 題），都是 severity 2。
+Severity 3 只在 V* 上跑 oracle 和設計 A，因為 B1 和 B2 在 severity 2 已經失敗。
+比較基準「none」是 E6 中 DeepEyes \cite{deepeyes} 在同一批劣化影像上、不做還原的結果。
+我報告相對於 none 的準確率變化，單位是百分點（「分」），並在相同題目上做 exact McNemar 檢定。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\linewidth]{e7_examples.png}
+  \caption{\textbf{還原範例。} 在一張自製街景上套用各種劣化，做法與實驗完全相同，再用\cref{tab:restorers}的 restorer 還原。每格是影像中央一半的區域。資料集授權不允許轉載 benchmark 影像，所以改用自製場景。}
+  \label{fig:examples}
+\end{figure}
+
+\section{Severity 2 的結果}
+設計 A 和 oracle 在兩個 benchmark 上都提升準確率，B1、B2 和 placebo 則沒有（\cref{tab:sev2}）。
+7 種劣化合併後，設計 A 在 V* 上提升 2.5 分，在 OCR 上提升 1.5 分（p $<$ 0.01）。
+它和 oracle 的差距不顯著（p $\geq$ 0.29），所以 E6 的探測已經足以當作觸發條件。
+B1 和 B2 與 none 的差距都在 0.4 分以內，和 placebo 一樣。
+
+大部分的提升來自 defocus 模糊，兩個 benchmark 都約 10 分。
+這和 E2、O2 不同，當時 defocus 的還原最多只提升 2 分。
+那些實驗用的是高斯 kernel，會幾乎完全抹掉細節。
+E6 和 E7 用的是圓盤 kernel，比較像真實鏡頭失焦，而 Restormer 正是用真實失焦照片訓練的。
+在 V* 上，雨、水下和低光另外提升 3 到 5 分。
+在乾淨圖上，沒有任何策略造成傷害。
+
+\begin{table}[H]
+  \centering\small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccccc@{\hspace{12pt}}cccccc@{}}
+    \toprule
+    & \multicolumn{6}{c}{V*（n = 191）} & \multicolumn{6}{c}{OCR（n = 1000）} \\
+    \cmidrule(lr{12pt}){2-7}\cmidrule(l){8-13}
+    劣化 & none & oracle & A & B1 & B2 & placebo & none & oracle & A & B1 & B2 & placebo \\
+    \midrule
+    乾淨 & 85.9 & +0.0 & +0.5 & +0.5 & +1.6 & +0.0 & 88.4 & +0.0 & +0.4 & +0.7 & +0.4 & +0.6 \\
+    \midrule
+    低光 & 80.1 & +4.2 & +3.7 & $-$0.5 & $-$0.5 & $-$1.0 & 87.8 & $-$0.4 & $-$0.5 & +0.3 & +0.0 & $-$0.1 \\
+    過曝 & 75.9 & +0.0 & $-$0.5 & $-$1.0 & $-$1.0 & +0.0 & 85.4 & +0.3 & $-$0.4 & $-$0.2 & $-$0.3 & +0.8 \\
+    Defocus 模糊 & 57.1 & \textbf{+9.9} & \textbf{+9.4} & +2.1 & \textbf{+5.8} & +2.6 & 60.5 & \textbf{+10.9} & \textbf{+10.3} & +1.3 & +0.6 & $-$1.4 \\
+    霧 & 86.4 & $-$1.0 & $-$2.6 & $-$2.6 & $-$3.1 & $-$2.6 & 87.8 & $-$0.1 & +0.2 & $-$0.2 & +0.5 & +0.4 \\
+    雨 & 79.1 & +3.1 & +3.1 & +1.0 & +1.6 & +1.6 & 86.3 & \textbf{+2.4} & \textbf{+2.2} & +0.1 & $-$0.2 & +0.2 \\
+    雪 & 83.2 & +0.5 & +0.0 & $-$1.0 & +0.5 & $-$2.1 & 88.3 & $-$0.5 & $-$0.1 & $-$0.8 & $-$1.0 & $-$0.7 \\
+    水下 & 79.1 & +4.2 & \textbf{+4.7} & $-$0.5 & $-$1.0 & $-$1.6 & 87.8 & $-$0.8 & $-$0.9 & +0.0 & +0.2 & +0.3 \\
+    \midrule
+    7 種合併 & 77.3 & \textbf{+3.0} & \textbf{+2.5} & $-$0.4 & +0.3 & $-$0.4 & 83.4 & \textbf{+1.7} & \textbf{+1.5} & +0.1 & $-$0.0 & $-$0.1 \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Severity 2 的準確率。} 「none」是不做還原的準確率（\%）。其他欄是相對於 none 的變化（分），在相同題目上計算。Oracle 在乾淨圖上不做還原，所以等於 none。A：設計 A。粗體：McNemar p $<$ 0.05。合併後 oracle 與 A 的 p 值：0.001 與 0.006（V*），$10^{-6}$ 與 $4 \times 10^{-6}$（OCR）。}
+  \label{tab:sev2}
+\end{table}
+
+\section{Severity 3 與準確率損失}
+在 severity 3，oracle 和設計 A 在 V* 上的提升都增加到 6.5 分，是 severity 2 的兩倍以上（\cref{tab:sev3}）。
+Restorer 沒有變，所以提升變大是因為損失變大。
+\Cref{fig:gain} 把每種劣化都畫出來：restorer 只能救回劣化拿走的準確率。
+霧是最清楚的例子。
+在 severity 2，霧在 V* 上完全不掉分，還原反而少 1 分。
+到了 severity 3，霧掉 4 分，還原救回 3 分。
+OCR 也一樣：除了 defocus 模糊，每種劣化在 severity 2 最多只掉 3 分，提升也最多只有 2.4 分。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    劣化 & none & oracle & A \\
+    \midrule
+    低光 & 69.1 & \textbf{+13.1} & \textbf{+12.0} \\
+    過曝 & 67.5 & +0.5 & +0.5 \\
+    Defocus 模糊 & 43.5 & \textbf{+17.8} & \textbf{+18.3} \\
+    霧 & 81.7 & +3.1 & +2.6 \\
+    雨 & 75.9 & +2.6 & +3.1 \\
+    雪 & 81.2 & +3.1 & +3.1 \\
+    水下 & 73.8 & +5.2 & +5.8 \\
+    \midrule
+    7 種合併 & 70.4 & \textbf{+6.5} & \textbf{+6.5} \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{V* severity 3 的準確率。} 欄位同\cref{tab:sev2}，n = 191。合併後兩者的 p 值都 $<$ $10^{-9}$。}
+  \label{tab:sev3}
+\end{table}
+
+過曝不符合這個規律。
+它在 severity 2 掉 10 分，在 severity 3 掉 18 分，但 oracle 最多只提升 0.5 分。
+過曝會把影像的亮部截成全白，所以那些內容是遺失了，而不是被遮住。
+Restorer 能把對比拉回來（\cref{fig:examples}），但 PSNR 只有 17 dB，被截掉的細節回不來。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.74\linewidth]{e7_gain_vs_loss.png}
+  \caption{\textbf{Oracle 提升與準確率損失。} 每個點是一種劣化。x 軸是不還原時的準確率損失（乾淨準確率減劣化準確率），y 軸是 oracle restorer 的提升，單位都是分。在虛線上代表 restorer 救回全部損失。只有損失超過 9 分的點有標籤。}
+  \label{fig:gain}
+\end{figure}
+
+\section{為什麼設計 A 和 oracle 一樣好}
+設計 A 和 oracle 一樣好，因為探測對大部分影像都選對類型（\cref{tab:decision}）。
+在 V* 上，7 種劣化中有 6 種至少 91\% 的影像拿到正確的 restorer。
+在乾淨圖上，門檻會還原 4\%（V*）和 6\%（OCR）的影像，而\cref{tab:sev2}顯示這沒有造成損失。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    真實劣化 & V*，severity 2 & V*，severity 3 & OCR，severity 2 \\
+    \midrule
+    乾淨（不還原） & 96 & -- & 94 \\
+    低光 & 98 & 99 & 96 \\
+    過曝 & 91 & 99 & 74 \\
+    Defocus 模糊 & 100 & 100 & 95 \\
+    霧 & 41 & 76 & 22 \\
+    雨 & 98 & 98 & 98 \\
+    雪 & 100 & 100 & 99 \\
+    水下 & 95 & 98 & 76 \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{設計 A 的類型判斷正確率。} 每格是設計 A 判對劣化類型、因此選到正確 restorer 的影像比例（\%）。乾淨影像的「判對」是判斷為沒有劣化、不做還原。乾淨影像和 severity 無關，所以每個 benchmark 只有一個值。每種劣化 n = 191（V*）與 1000（OCR）。}
+  \label{tab:decision}
+\end{table}
+
+\Cref{fig:confusion} 顯示判錯的影像改選了什麼。
+在 V* 上，主要的錯誤是霧，而且大多被判成過曝，和 E6 探測中的混淆相同。
+在 OCR 上，大多數錯誤是判成 none，也就是影像沒有被還原。
+OCR 上有 22\% 的過曝、26\% 的霧和 18\% 的水下影像是這種情況。
+OCR 的門檻比 V* 高，因為乾淨的 OCR 影像本來就有較高的 p(yes)，所以較弱的「yes」會落在門檻以下。
+這些錯誤的代價很小，因為 severity 2 的霧，以及 OCR 上這三種劣化，最多只掉 3 分。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{e7_confusion.png}
+  \caption{\textbf{設計 A 的 confusion matrix。} 列是真實劣化，欄是設計 A 選的類型。「none」代表不還原。每格是該列的比例（\%），空白格低於 0.5\%。對角線就是\cref{tab:decision}。兩張 V* 圖的乾淨列相同，因為 severity 不會改變乾淨影像。每列 n = 191（V*）與 1000（OCR）。}
+  \label{fig:confusion}
+\end{figure}
+
+\section{為什麼 DeepEyes 不會自己還原}
+B1 和 B2 失敗有兩個原因。
+第一，DeepEyes 太少呼叫還原工具（\cref{tab:calls}）。
+它呼叫工具時，7 種中有 5 種的類型正確率是 86 到 100\%。
+但大多數類型只有 11 到 51\% 的劣化圖會呼叫工具，其餘的圖都沒有還原就直接回答。
+Defocus 模糊是例外：DeepEyes 對 67 到 89\% 的影像呼叫工具，這也是 B2 唯一顯著提升的類型（V* 上 +5.8）。
+
+工具呼叫重現了 E6 探測的盲點。
+DeepEyes 幾乎從不說水下（最多 0.5\% 的呼叫），而是說低光。
+對霧，它只有 42 到 46\% 的呼叫說是霧，常常說成過曝。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{有呼叫工具的影像（\%）} & \multicolumn{2}{c}{說對類型的呼叫（\%）} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-5}
+    真實劣化 & V* & OCR & V* & OCR \\
+    \midrule
+    乾淨 & 2.6 & 5.2 & -- & -- \\
+    低光 & 37.2 & 26.1 & 95.8 & 89.7 \\
+    過曝 & 41.9 & 30.8 & 95.1 & 85.7 \\
+    Defocus 模糊 & 89.0 & 67.1 & 100.0 & 99.1 \\
+    霧 & 39.8 & 29.3 & \miss{42.1} & \miss{45.6} \\
+    雨 & 51.3 & 51.0 & 93.9 & 95.5 \\
+    雪 & \miss{20.4} & 25.5 & 100.0 & 96.1 \\
+    水下 & \miss{11.0} & \miss{21.3} & \miss{0.0} & \miss{0.5} \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{B2 中 DeepEyes 的還原工具呼叫，severity 2。} 左邊兩欄是 DeepEyes 至少呼叫一次還原工具的影像比例。右邊兩欄只看這些呼叫，是其中說對真實類型的比例。例如 V* 的低光，DeepEyes 只對 37.2\% 的影像呼叫工具，但這些呼叫有 95.8\% 說的是低光。乾淨影像的呼叫都是誤報，所以右邊兩欄留空。紅色：呼叫工具的影像少於 25\%，或說對類型的呼叫少於 50\%。B1 和 placebo 與這些數值的差距都在 5 分以內。每種劣化 n = 191（V*）與 1000（OCR）。}
+  \label{tab:calls}
+\end{table}
+
+第二，即使呼叫時說對類型，幫助也很小（\cref{tab:split}）。
+在這些題目上，B1 和 B2 只比 none 高 0 到 1.4 分，而 oracle 高 3 到 4 分。
+可能的原因是 DeepEyes 看的圖不同。
+B1 和 B2 只有方框來自還原圖，對話中的第一張圖仍然是劣化圖，所以 DeepEyes 還是從劣化圖理解整個場景。
+Oracle 則是在 DeepEyes 看圖之前就換掉整張圖。
+E2 和 O2 也發現同樣的現象：只還原模型 zoom 進去的區域，效果遠不如還原整個畫面。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{\hspace{12pt}}cccc@{}}
+    \toprule
+    & & \multicolumn{4}{c}{V*} & \multicolumn{4}{c}{OCR} \\
+    \cmidrule(lr{12pt}){3-6}\cmidrule(l){7-10}
+    策略 & 第一次還原呼叫 & n & none & 策略 & oracle & n & none & 策略 & oracle \\
+    \midrule
+    B1 & 說對類型 & 475 & 72.4 & +0.0 & +3.2 & 2056 & 77.7 & \textbf{+1.4} & \textbf{+3.8} \\
+    & 說成其他類型 & 85 & 83.5 & +0.0 & +3.5 & 561 & 90.0 & $-$0.7 & $-$0.9 \\
+    & 沒有呼叫 & 777 & 79.5 & $-$0.6 & \textbf{+2.8} & 4383 & 85.2 & $-$0.4 & \textbf{+1.0} \\
+    \midrule
+    B2 & 說對類型 & 477 & 72.3 & +1.0 & \textbf{+4.0} & 2029 & 77.0 & +1.1 & \textbf{+4.3} \\
+    & 說成其他類型 & 78 & 84.6 & +1.3 & +1.3 & 482 & 88.8 & $-$0.6 & $-$1.2 \\
+    & 沒有呼叫 & 782 & 79.5 & $-$0.3 & \textbf{+2.6} & 4489 & 85.7 & $-$0.5 & \textbf{+0.8} \\
+    \midrule
+    placebo & 說對類型 & 460 & 72.6 & $-$0.7 & +3.3 & 2017 & 77.0 & +0.5 & \textbf{+4.1} \\
+    & 說成其他類型 & 91 & 82.4 & +0.0 & +2.2 & 535 & 90.1 & $-$0.7 & $-$0.9 \\
+    & 沒有呼叫 & 786 & 79.4 & $-$0.4 & \textbf{+2.9} & 4448 & 85.5 & $-$0.2 & \textbf{+0.9} \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{依還原呼叫分組的準確率，severity 2。} 把 7 種劣化的題目依各策略第一次還原呼叫分成三組：說對真實類型、說成其他類型、沒有呼叫。每個策略各自分組，所以 n 不同。「none」是同一批題目不還原的準確率（\%），策略和 oracle 欄是相對於 none 的變化（分）。粗體：McNemar p $<$ 0.05。}
+  \label{tab:split}
+\end{table}
+
+\section{假說驗證、限制與後續}
+\Cref{tab:hyp} 檢驗 E7 計畫中的四個假說。
+計畫原本要在每張圖隨機一種劣化的 mixed set 上檢驗。
+我改成每種劣化各自一組，並用\cref{tab:sev2}的合併列取代 mixed set。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{5.2cm} l Y@{}}
+    \toprule
+    假說 & 結果 & 證據 \\
+    \midrule
+    H1. 設計 A 比 none 好，且和 oracle 的差距不顯著。 & 是 & +2.5（V*）與 +1.5（OCR），p $<$ 0.01。與 oracle 的差距 p $\geq$ 0.29。 \\
+    \addlinespace
+    H2. 設計 B 不比 none 好。 & 是 & B1 和 B2 與 none 的差距都在 0.4 分以內，和 placebo 一樣。 \\
+    \addlinespace
+    H3. 提升主要來自 V* 的雨、水下和低光，OCR 的總提升小於 2 分。 & 部分 & Oracle 在 OCR 上提升 1.7 分。但兩個 benchmark 提升最多的都是 defocus 模糊。 \\
+    \addlinespace
+    H4. Defocus 模糊和過曝偵測得到，但連 oracle 也救不回來。 & 一半 & 過曝成立（最多 +0.5）。Defocus 模糊不成立（+9.9 與 +17.8）。 \\
+    \bottomrule
+  \end{tabularx}
+  \caption{\textbf{E7 計畫中的假說與結果。}}
+  \label{tab:hyp}
+\end{table}
+
+這些結果有三個限制。
+所有劣化都是合成的，而 E6 的真實照片沒有題目，所以無法量測真實劣化下的準確率。
+每個條件只跑一次，而 V* 上一題就是 0.5 分，所以單一類型低於約 5 分的提升很少顯著。
+OCR 和設計 B 只跑了 severity 2，而 OCR 的大部分劣化在這個 severity 幾乎不掉分。
+
+如果要做成系統，應該用設計 A 當觸發條件。
+它每張圖只多 7 個簡短的 yes/no prompt 和最多一次還原（0.3 到 1.7 秒），就能拿到幾乎全部的 oracle 提升。
+設計 B 要有效需要兩個改變：DeepEyes 必須對每張劣化圖都呼叫工具，例如用工具呼叫資料訓練；而且還原後的圖必須取代對話中的第一張圖。
+程式碼在 \texttt{explore/e7\_*.py}、\texttt{src/restorers\_e7.py} 和 \texttt{src/agent.py} 的 E7 策略，結果在 \texttt{results/e7}。
+
+\renewcommand{\refname}{參考文獻}
+{\footnotesize
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{vstar} P. Wu and S. Xie. V*: Guided visual search as a core mechanism in multimodal LLMs. CVPR, 2024.
+\bibitem{mmerw} Y.-F. Zhang et al. MME-RealWorld: Could your multimodal LLM challenge high-resolution real-world scenarios that are difficult for humans? ICLR, 2025.
+\bibitem{deepeyes} Z. Zheng et al. DeepEyes: Incentivizing ``thinking with images'' via reinforcement learning. arXiv:2505.14362, 2025.
+\bibitem{cidnet} Q. Yan, Y. Feng, C. Zhang, G. Pang, K. Shi, P. Wu, W. Dong, J. Sun, and Y. Zhang. HVI: A new color space for low-light image enhancement. CVPR, 2025.
+\bibitem{restormer} S. W. Zamir, A. Arora, S. Khan, M. Hayat, F. S. Khan, and M.-H. Yang. Restormer: Efficient transformer for high-resolution image restoration. CVPR, 2022.
+\bibitem{deanet} Z. Chen, Z. He, and Z.-M. Lu. DEA-Net: Single image dehazing based on detail-enhanced convolution and content-guided attention. IEEE TIP, 2024.
+\bibitem{onerestore} Y. Guo, Y. Gao, Y. Lu, H. Zhu, R. W. Liu, and S. He. OneRestore: A universal restoration framework for composite degradation. ECCV, 2024.
+\bibitem{ancuti} C. O. Ancuti, C. Ancuti, C. De Vleeschouwer, and P. Bekaert. Color balance and fusion for underwater image enhancement. IEEE TIP, 2018.
+\bibitem{lol} C. Wei, W. Wang, W. Yang, and J. Liu. Deep Retinex decomposition for low-light enhancement. BMVC, 2018.
+\bibitem{sice} J. Cai, S. Gu, and L. Zhang. Learning a deep single image contrast enhancer from multi-exposure images. IEEE TIP, 2018.
+\bibitem{dpdd} A. Abuolaim and M. S. Brown. Defocus deblurring using dual-pixel data. ECCV, 2020.
+\bibitem{reside} B. Li, W. Ren, D. Fu, D. Tao, D. Feng, W. Zeng, and Z. Wang. Benchmarking single-image dehazing and beyond. IEEE TIP, 2019.
+\bibitem{snow100k} Y.-F. Liu, D.-W. Jaw, S.-C. Huang, and J.-N. Hwang. DesnowNet: Context-aware deep network for snow removal. IEEE TIP, 2018.
+\end{thebibliography}
+}
+\end{document}

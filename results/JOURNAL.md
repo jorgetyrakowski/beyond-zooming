@@ -659,3 +659,24 @@ Hypotheses:
 
 - Step 9 (detect, then restore) was not run. Restorers exist only for low light and defocus, and E2 and O2 already measured them (defocus restoration gives no gain).
 - Verdict: the backbone can name most weather and color degradations when asked about each type. The types it misses are the mild global changes that also do little harm. A restore tool can use the model's own yes/no answer as the trigger for rain, snow, low light, blur, and severity 2 or more of the others.
+
+## E7: a restorer for each E6 type, triggered by the E6 probes or by DeepEyes itself (probe trigger works, self-calling does not) (2026-12-17/20)
+- Plan: `reports/e7/PLAN_E7_typed_restorers.md` (Traditional Chinese). Reports: `reports/e7/`. Restorers: `src/restorers_e7.py` (setup: `scripts/setup_third_party.sh`). Scripts: `explore/e7_pipeline.sh` (whole run), `e7_run.sh`, `e7_decide.py`, `e7_precompute.py`, `e7_analyze.py` (every number of the report), `e7_figures.py`, `e7_check_restorers.py`. Results: `results/e7/`.
+- Restorers, picked by PSNR on 30 V* images at severity 2: low light HVI-CIDNet (LOLv1), overexposure HVI-CIDNet (SICE), defocus Restormer (DPDD), haze DEA-Net (OTS), rain Restormer, snow OneRestore (Snow100K), underwater red compensation + gray world.
+- Policies (`src/agent.py`): oracle = `global` with the true type's restorer; design A = `probe_global` (the 7 E6 yes/no probes, cutoffs that pass at most 5% of clean images, whole-image restoration before DeepEyes answers; decisions in `results/e7/decisions_*.json`); B1 = `prompt_typed7` (typed restore tool on the box); B2 = `prompt_typed7_global` (typed tool, boxes and later zooms cut from the restored whole image); placebo = `placebo7` (B1 tool that returns the box unchanged). Baseline `none` = `results/e6h`.
+- Data: V* (191) and OCR (all 1000) at severity 2, all policies. V* severity 3: oracle and design A only.
+
+Change in accuracy against none (points), 7 types pooled. * = McNemar p < 0.05.
+
+| | oracle | design A | B1 | B2 | placebo |
+|---|---|---|---|---|---|
+| V* sev 2 (none 77.3) | +3.0* | +2.5* | −0.4 | +0.3 | −0.4 |
+| OCR sev 2 (none 83.4) | +1.7* | +1.5* | +0.1 | −0.0 | −0.1 |
+| V* sev 3 (none 70.4) | +6.5* | +6.5* | | | |
+
+- Design A is not significantly below the oracle (pooled p = 0.29 on V*, 0.49 on OCR). On clean images it restores 4% (V*) and 6% (OCR) with no loss.
+- The gain follows the loss: defocus +10 on both benchmarks at severity 2 (+18 on V* at severity 3), severe low light +13. Types that cost little gain nothing (haze at severity 2, most OCR types). Overexposure is the exception: it costs 10 to 18 points on V*, and the oracle gains at most 0.5 (clipped highlights are lost).
+- Defocus: unlike E2/O2 (Gaussian kernel, at most +2), the E6 disk kernel is restorable by Restormer trained on real defocus. This corrects the E6 note "defocus restoration gives no gain".
+- Design A errors: haze often goes to overexposure (V*), and on OCR overexposed, hazy and underwater images often get no restoration, because the OCR cutoffs are higher.
+- Why B fails: (1) DeepEyes calls the tool for only 11 to 51% of the degraded images (defocus 67 to 89%), and almost never names underwater (at most 0.5% of calls). (2) Even a call with the true type gains 0 to 1.4 points, while the oracle gains 3 to 4 on the same questions. Likely reason: in B1 and B2 the first image of the conversation stays degraded.
+- Verdict: use design A as the trigger. Self-calling would need more calls and a restored first image.
