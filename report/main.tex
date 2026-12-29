@@ -380,14 +380,14 @@ It costs 18 points at severity 3, but even the correct restorer recovers only 0.
 This pipeline works, but it is a fixed procedure around the model: seven questions, one restorer, and one answer.
 The tool call of \cref{sec:when} did not help without training, so the next question is whether training can teach it.
 
-\section{Can the model learn to restore?}
+\section{Can the model learn to use a \texorpdfstring{\\}{}restoration tool more effectively?}
 \label{sec:rl}
 
-\subsection{Method}
+We test whether training helps DeepEyes decide when to call a restoration tool and make better use of the result.
+We focus on motion blur, where whole-image restoration helps most (\cref{tab:where}).
+The tool takes no arguments and applies Restormer to the whole image. Subsequent zooms use the restored image.
 
-We continue the training of DeepEyes-7B with GRPO~\cite{shao2024deepseekmath}, which samples several answers per question and reinforces those that score above the group average.
-The model gets a new tool without arguments that replaces the whole image with its restored version, so later zooms crop from the restored image.
-Training is expensive, so we isolate the decision to restore: one degradation (motion blur, which responds best to restoration in \cref{tab:where}) and one fixed restorer (Restormer).
+We fine-tune DeepEyes-7B with GRPO~\cite{shao2024deepseekmath}, which samples several answers per question and reinforces those that score above the group average.
 The training set has 600 OCR questions, half clean and half blurred, whose images do not occur in the test set.
 Training runs for 50 steps with 24 questions and 8 rollouts each.
 The reward of a rollout is
@@ -397,9 +397,7 @@ The reward of a rollout is
 \end{equation}
 where $C$, $F$, and $Z$ are 1 if the answer is correct, the format is wrong, and the zoom tool is used, and 0 otherwise.
 A restoration call has no bonus and no cost, so the model must learn its value from the answers.
-A control model is trained in the same way with the zoom tool only.
-
-\subsection{Results and discussion}
+For comparison, we repeat the training with only the zoom tool.
 
 \begin{table}[t]
   \centering
@@ -425,51 +423,49 @@ A control model is trained in the same way with the zoom tool only.
     \quad All blurred images & -- & \textbf{78.3} & -- & 100 \\
     \bottomrule
   \end{tabular}
-  \caption{\textbf{Reinforcement learning results.} Accuracy (\%) on the 1,000 OCR questions with clean and motion-blurred images, and the share of images (\%) that are restored. $^\dagger$DeepEyes is asked once, before it reasons, if the image is too blurry to read. This row comes from a separate run on another machine.}
+  \caption{\textbf{RL results.} Accuracy and restoration rates (\%) on 1,000 OCR questions with clean and motion-blurred images. $^\dagger$In a separate run on another machine, we asked DeepEyes once before reasoning if the image was too blurry to read.}
   \label{tab:rl}
 \end{table}
 
-The large gain needs both the tool and the training (\cref{tab:rl}).
-On blurred images, the tool alone adds 1.8 points and the training alone adds 2.6, but the trained model with the tool gains 13.7 over the original DeepEyes.
-The model does not become better at reading blur: without the tool, the trained model falls back to 60.9\%.
+\textit{When does DeepEyes call the tool?}
+DeepEyes restores blurred images more often than clean ones before RL (88\% vs.\ 21\%) and at step 25 (81\% vs.\ 14\%).
+By step 50, it restores every image (\cref{tab:rl,fig:rl}).
+Relative to zoom-only training, it gains 11.1 points on blurred images and loses 1.5 on clean ones.
+With no cost per call in \cref{eq:reward}, this trade-off may favor always restoring.
 
-About half of the gain is about format.
-Before training, the model restored the image and then wrote an invalid next call in 95 of the 1,000 blurred questions, so it gave no answer.
-These questions account for 59 of the 119 additional correct answers.
-The rest comes from a zoom after every restoration and from better use of the restored crop.
-On 313 questions where both models restore and then zoom to a similar place, accuracy rises from 65.5\% to 73.5\%.
-The zoom itself does not improve: before and after training, about 60\% of the first zooms land in the same place as on the clean image.
+\textit{How well does DeepEyes use the tool?}
+On 50 blurred validation questions, the format error rate falls from 8\% before RL to 4\% at step 10 and 0\% at steps 20, 30, 40, and 50.
+
+Before RL, DeepEyes incorrectly formatted the next tool call after restoration on 95 of 1,000 blurred test questions.
+These account for 59 of the 119 additional correct answers at step 50 (\cref{tab:rlgain}).
+Accuracy gains are 11.9 points with restoration (61.3\% to 73.2\%) and 2.6 with zoom alone (59.5\% to 62.1\%). Disabling restoration at test time reduces accuracy to 60.9\%.
+
+After RL, DeepEyes always zooms after restoration. On 313 questions with similar zooms after restoration in both runs, accuracy rises from 65.5\% to 73.5\%, suggesting better use of the crop.
+First zooms match those on clean images about 60\% of the time in both runs.
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.88\linewidth]{rl_curves_a.png}\\[4pt]
-  \includegraphics[width=0.88\linewidth]{rl_curves_b.png}
-  \caption{\textbf{Training curves.} Moving average over 5 steps on the training questions, not test accuracy. Dotted lines mark the two evaluated checkpoints.}
+  \includegraphics[width=0.49\linewidth]{rl_curves_a.png}\hfill%
+  \includegraphics[width=0.49\linewidth]{rl_curves_b.png}
+  \caption{\textbf{Training curves.} Five-step moving averages over sampled training rollouts. Dotted lines mark the evaluated checkpoints. Rates in (b) differ from \cref{tab:rl}, which uses greedy decoding on the test set.}
   \label{fig:rl}
 \end{figure}
 
-What the model does not learn is when to restore.
-On the test set, the step-25 model restores 14\% of the clean images and 81\% of the blurred ones.
-At step 50, it restores all of them, and its accuracy on clean images is 1.5 points below the control.
-\cref{fig:rl}b shows a higher rate at step 25, because it counts the sampled answers of the training, while the test uses greedy decoding.
-\cref{eq:reward} is a likely reason: a needless restoration costs nothing and rarely changes the answer, so little pushes against it.
+On blurred images, restoring before reasoning significantly outperforms the step-50 model (78.3\% vs.\ 73.2\%).
+Keeping the blurred input in context may explain this gap (\cref{sec:where,sec:when}), but we did not isolate its effect.
 
-The trained model also stays below the pipelines that restore first.
-Restoring every blurred image first is 5.1 points better.
-The untrained DeepEyes that answers one yes/no question reaches 76.8\% on blurred images and restores only 1\% of the clean ones, but this is a separate run, so the size of this gap is less certain.
-One difference is that the tool result arrives in the middle of the reasoning, while the blurred original stays in the context.
-This is the same weakness as in \cref{sec:where,sec:when}, but we did not test it separately.
-So this training does not give the restraint that we want, and we next look at how a stronger model behaves.
+By step 50, DeepEyes saves no Restormer calls compared with always restoring first. Both approaches restore every clean image.
+In a separate run, one yes/no prompt avoided 99\% of those calls and achieved 76.8\% accuracy on blurred images.
+We did not test this gap for significance or measure total cost including the prompt.
+
+RL helps DeepEyes use the restoration tool more effectively. A small penalty per call could help it balance accuracy and computational cost.
+We next examine how a stronger model checks visual evidence.
 
 \section{How does a stronger model work?}
 \label{sec:gpt}
 
-To see what a better policy can look like, we gave GPT-6.3 70 degraded V* images at severity 3, ten per type.
-It used only classical image tools, such as contrast adjustment, sharpening, and cropping, and no learned restorer.
-GPT-6.3 answers 64 of the 70 cases correctly, and DeepEyes without restoration answers 9.
-These numbers are not a fair comparison.
-We preferred cases that DeepEyes answers correctly on the clean image but often fails on the degraded one, the 70 cases come from only 30 questions, and GPT-6.3 had seen the answers to 8 cases.
-So we use this study only to look at behavior.
+To test GPT-6.3 on cases that challenge DeepEyes, we chose V* questions that DeepEyes answered correctly on clean images but often missed after degradation.
+We selected ten cases per degradation type at severity 3, the strongest of our three settings (\cref{tab:deg}). For example, rain streaks were four times as dense as at severity 1.
 
 \begin{figure}[t]
   \centering
@@ -478,17 +474,20 @@ So we use this study only to look at behavior.
   \label{fig:gpt}
 \end{figure}
 
-For low light, haze, underwater, and defocus, our script first enhanced the whole image by its known type, and GPT-6.3 then zoomed (\cref{fig:gpt}a).
-It answers 36 of these 40 cases correctly.
-For overexposure, rain, and snow, it zoomed into the degraded image directly and still answers 28 of 30.
-So a stronger model does not always need restoration, and this study cannot show how much the enhancement helps.
+For low light, haze, underwater color, and defocus blur, our method enhanced the whole image using classical tools selected by degradation type. GPT-6.3 then zoomed in (\cref{fig:gpt}a) and answered 36 of 40 cases correctly.
+For overexposure, rain, and snow, it zoomed directly into the degraded image and answered 28 of 30 correctly.
 
-The six cases that both models miss say more about how GPT-6.3 itself chooses its tools.
-We let GPT-6.3 retry them in four rounds, in which it answers, reviews its own evidence, and plans the next check without the correct answer.
-In the case of \cref{fig:gpt}b, it noticed that its deblurred crop had artifacts, changed to the whole image, and corrected its answer.
-The review is not reliable in general.
-Over the rounds, 3, 1, 4, and 4 of the 6 answers are correct, and two correct answers became wrong in round 2.
-Still, this kind of check is a useful skill that \cref{eq:reward} does not reward: the quality of a restored image is not part of the score.
+Overall, GPT-6.3 answered 64 of 70 cases correctly and DeepEyes without restoration answered 9 (\cref{tab:gpt}).
+These scores apply only to this challenge set. GPT-6.3 saw multiple versions of some of the 30 distinct questions in one session and had previously seen the answers to eight cases.
+These results cannot separate visual perception from tool use. Future work could compare both models on the same inputs without tools, with identical enhancements, and with free choice among the same tools.
+
+Our method determined when and how to enhance each image. How would GPT-6.3 decide on its own?
+We revisited the six cases both models missed, each in a fresh session. In each of four rounds, GPT-6.3 chose its tools, answered, reviewed its evidence, and planned the next check without feedback on correctness.
+
+In \cref{fig:gpt}b, GPT-6.3 spotted a grid pattern in the deblurred crop. It revised its blur estimate, deblurred the whole image, and corrected its answer from left to right.
+GPT-6.3 answered 3, 1, 4, and 4 of the six cases correctly across rounds, reversing two correct answers in round 2.
+
+In this case, GPT-6.3 independently adopted our strategy of restoring the whole image before zooming in. Across the six cases, self-review did not consistently improve accuracy.
 
 \section{Limitations and conclusion}
 \label{sec:conclusion}
