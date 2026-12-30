@@ -1,12 +1,35 @@
-# Python 3.11, CUDA 13 (torch cu130 wheels). Versions used for every result in results/.
+# Beyond Zooming: Python 3.11 environment for DeepEyes (vLLM), the restorers and the analysis scripts.
+#   conda create -n mai_deepeyes python=3.11 && conda activate mai_deepeyes
+#   pip install -r requirements.txt
+#
+# Two GPU stacks were used; install exactly one of them. Stack A is active below. For stack B, comment out
+# the stack A block and uncomment the stack B block.
+#   A. CUDA 13 (NVIDIA driver >= 580). Used for E0-E5, the OCR phase (O), R and D.
+#   B. CUDA 12 (driver 570, no system CUDA toolkit needed). Used for B1-B3, D1, Q1 and E6R; set
+#      VLLM_USE_FLASHINFER_SAMPLER=0 (see .env.example). vLLM is not bit-identical across the stacks, so
+#      re-run the baselines you compare against when you switch.
+
+# --- Stack A: CUDA 13 (torch cu130 wheels) ---
 vllm==0.34.0
 torch==2.14.0
 torchvision==0.29.0
 transformers==5.22.2
+huggingface_hub==2.5.0
+
+# --- Stack B: CUDA 12 (cu129 wheels; vLLM 0.26.0 is the last release pinned to a torch with CUDA 12 wheels) ---
+# --extra-index-url https://download.pytorch.org/whl/cu129
+# torch==2.11.0+cu129
+# torchvision==0.26.0+cu129
+# torchaudio==2.11.0+cu129
+# vllm @ https://github.com/vllm-project/vllm/releases/download/v0.26.0/vllm-0.26.0%2Bcu129-cp38-abi3-manylinux_2_28_x86_64.whl
+# transformers==5.14.1
+# huggingface_hub==1.33.0   # transformers 5.14 needs <2.0
+# torchcodec==0.15.0+cu129  # vLLM needs torchcodec>=0.14; the PyPI default is a CUDA 13 build (video only)
+
+# --- Shared by both stacks ---
 qwen-vl-utils==0.0.14
 openai==3.60.0
 httpx==0.29.0
-huggingface_hub==2.5.0
 spandrel==0.4.2
 spandrel_extra_arches==0.2.0
 opencv-python-headless==5.1.0.95
@@ -19,3 +42,13 @@ pyarrow==26.0.1
 pillow==13.0.0
 matplotlib==3.11.2
 pytest==9.2.0
+gdown==7.0.0   # DEA-Net weights (scripts/setup_third_party.sh) are only on Google Drive
+
+# --- Optional: FoundIR (E6R), in its own env because it needs an older torch ---
+# FoundIR runs in a separate process (scripts/foundir_restore.py); episodes only read its outputs.
+#   git clone https://github.com/House-Leo/FoundIR  (weights: premodel/model-2000.pt from its release)
+#   conda create -n foundir python=3.12 && conda activate foundir
+#   pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
+#   pip install einops==0.8.0 ema-pytorch==0.6.2 accelerate==0.34.2 opencv-python-headless==4.10.0.84 \
+#       scikit-image==0.24.0 numpy==2.0.1 pillow==10.4.0 tqdm thop gdown==7.0.0
+#   then set FOUNDIR_DIR and FOUNDIR_PY in .env.local (see .env.example)
