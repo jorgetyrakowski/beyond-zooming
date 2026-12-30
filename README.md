@@ -79,9 +79,13 @@ results in `results/<folder>/`, and every experiment has a section in `results/J
 | Which restorer: one per type or all-in-one? | E7 (typed), E6R (FoundIR) | `e7_run.sh`, `e7_analyze.py`, `e7_figures.py`, `e6r.sh`, `e6r_analyze.py` (and `scripts/foundir_restore.py`) | `e7`, `e6r` |
 | Low resolution; overexposure and haze (appendix) | R, D | `r_lowres_tokens.sh`, `r3_camera_like_followup.sh`, `r_analyze.py`, `d_new_degradations.sh` | `r1`–`r3`, `d1`, `d2` |
 | Base model without zooming | Q1 | `q1_base_model.sh`, `q1_analyze.py` | `q1` |
-| Real MME-RealWorld images (limitations) | E8 | not in this repository yet | `e8` |
-| Can the model learn to use a restoration tool? (RL) | GRPO training | not in this repository yet | |
-| How does a stronger model work? (GPT-6.3) | case study | not in this repository yet | |
+| Real MME-RealWorld images (limitations) | E8 | separate package (see below) | `e8` |
+| Can the model learn to use a restoration tool? (RL) | GRPO training | separate package (see below) | separate package |
+| How does a stronger model work? (GPT-6.3) | case study | separate package (see below) | separate package |
+
+**Code in a separate package.** The RL training (GRPO), the GPT-6.3 case study and the scripts of E8 were developed
+outside this repository and are submitted in a separate package. This repository holds the E8 result records
+(`results/e8/`) only.
 
 The tables can be recomputed from the saved results without a GPU or a server, for example:
 ```bash
