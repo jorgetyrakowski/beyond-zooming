@@ -33,6 +33,7 @@ F2 = p(yes) of the matched question; TPR at 5% FPR on the same images clean. Pas
 | trackb | real_blur | 76 | 42.1 | 64.5 | blur 42%, clean 36%, lowlight 9% | blur | 0.850 | 42.1 [22, 61] | 38.2 (5.3) | 0.675 | 15.8 | 0.757 | 35.5 |  |  |
 | trackb | real_haze | 90 | 100.0 | 100.0 | haze 100% | haze | 0.990 | 94.4 [88, 99] | 100.0 (45.6) | 0.996 | 98.9 | 0.989 | 93.3 |  | yes |
 | trackb | real_lowlight | 100 | 100.0 | 100.0 | lowlight 100% | lowlight | 1.000 | 100.0 [100, 100] | 100.0 (1.0) | 0.999 | 99.0 | 1.000 | 100.0 |  | yes |
+| trackb | real_overexposure | 100 | 80.0 | 80.0 | overexposure 80%, clean 20% | overexposure | 0.962 | 86.0 [79, 93] | 81.0 (1.0) | 0.865 | 67.0 |  |  |  | yes |
 | trackb | real_rain | 100 | 85.0 | 100.0 | rain 85%, snow 8%, blur 4% | rain | 0.953 | 72.0 [61, 88] | 97.0 (27.0) | 0.245 | 0.0 | 0.904 | 63.0 |  |  |
 | trackb | real_snow | 100 | 95.0 | 98.0 | snow 95%, rain 3%, clean 2% | snow | 0.992 | 98.0 [95, 100] | 98.0 (0.0) | 0.905 | 33.0 | 0.616 | 7.0 |  | yes |
 | trackb | real_underwater | 90 | 80.0 | 91.1 | underwater 80%, haze 10%, clean 9% | underwater | 0.635 | 30.0 [18, 39] | 100.0 (100.0) | 0.564 | 16.7 | 0.739 | 38.9 |  |  |

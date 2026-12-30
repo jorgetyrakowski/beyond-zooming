@@ -75,24 +75,26 @@ results in `results/<folder>/`, and every experiment has a section in `results/J
 | Setup: reproduction, degradation baseline | E0, E1 | `e0_reproduce.sh`, `e0_check_restorers.py`, `e1_degradation_baseline.sh` | `e0`, `e1` |
 | What to restore: the crop or the image? (V*) | E2, E2b, E2c | `e2_crop_vs_global.sh`, `e2b_clean_crop_ceiling.sh`, `e2c_clean_crops.sh`, `e2_grounding_iou.py`, `e2b_analyze.py` | `e2`, `e2b`, `e2c` |
 | What to restore: the crop or the image? (OCR) | O0–O4 | `o0_ocr_zoom_drift.py`, `o1_ocr_ceiling_blur.sh`, `o2_ocr_restorers.sh`, `o3_ocr_global_plus_crop.sh`, `o4_ocr_fixed_box.sh`, `o_analyze.py` | `o1`–`o4` |
-| When to restore: recognition | E5a, E6 | `e5a_probe.sh`, `e6_run.sh`, `e6_probe.py`, `e6_trackb.py`, `e6_analyze.py` | `e5a`, `e6`, `e6b`, `e6h` |
+| When to restore: recognition | E5a, E6 | `e5a_probe.sh`, `e6_run.sh`, `e6_probe.py`, `e6_trackb.py`, `e6_analyze.py`, `report_recognition.py` | `e5a`, `e6`, `e6b`, `e6h`; listed question: `e6l`, `e6lb` |
 | When to restore: triggers | E3, E4, E5c, E7 | `e3_rules.sh`, `e4_prompt_tool.sh`, `e5c_mixed.sh`, `e7_run.sh`, `e7_pipeline.sh`, `e7_analyze.py` | `e3`, `e4`, `e5c`, `e7` |
 | When to restore: the model decides in a separate first query | B1–B3, D1 | `b2_lowres_decide.sh`, `b3_mixed.sh`, `b3s1_mild.sh`, `d1_defocus.sh`, `b3_mixed.py`, `d1_analyze.py` | `b1`, `b2`, `b3`, `b3s1`, `d1` |
-| Which restorer: one per type or all-in-one? | E7 (typed), E6R (FoundIR) | `e7_run.sh`, `e7_analyze.py`, `e7_figures.py`, `e6r.sh`, `e6r_analyze.py` (and `scripts/foundir_restore.py`) | `e7`, `e6r` |
+| Which restorer: one per type or all-in-one? | E7 (typed), E6R (FoundIR) | `e7_run.sh`, `e7_analyze.py`, `e7_figures.py`, `e6r.sh`, `e6r_analyze.py`, `report_main.py` (and `scripts/foundir_restore.py`) | `e7`, `e6r` |
 | Low resolution; overexposure and haze (appendix) | R, D | `r_lowres_tokens.sh`, `r3_camera_like_followup.sh`, `r_analyze.py`, `d_new_degradations.sh` | `r1`–`r3`, `d1`, `d2` |
 | Base model without zooming | Q1 | `q1_base_model.sh`, `q1_analyze.py` | `q1` |
 | Real MME-RealWorld images (limitations) | E8 | `e8_scan.sh`, `e8_scan.py`, `e8_count.py`, `e8_gallery.py`, `e8_infer.sh` | `e8` |
-| Can the model learn to use a restoration tool? (RL) | GRPO training | [`rl/`](rl/README.md) | not included |
-| How does a stronger model work? (GPT-6.3) | case study | separate package (see below) | separate package |
+| Can the model learn to use a restoration tool? (RL) | GRPO training | [`rl/`](rl/README.md) | in the report only |
+| How does a stronger model work? (GPT-6.3) | case study | not in this repository | in the report only |
 
-**Code in a separate package.** The GPT-6.3 case study was developed outside this repository and is submitted in a separate
-package.
+**Not included.** The evaluation records of the RL training and the material of the GPT-6.3 case study are not in this
+repository. The report gives their results.
 
 The tables can be recomputed from the saved results without a GPU or a server, for example:
 ```bash
 python analyze.py results/e1          # any E0-E5 folder: accuracy, 95% CI, zooms per question
 python explore/o_analyze.py           # OCR phase, with McNemar tests
 python explore/e6_analyze.py          # E6 recognition and harm
+python explore/report_recognition.py  # the report table of recognition per question format
+python explore/report_main.py         # the report table of typed restorers and FoundIR (--full: haze on all OCR)
 python explore/e7_analyze.py          # E7 typed restorers and triggers
 python explore/e8_count.py            # E8: real images flagged per type (needs data/mmerw/MME_RealWorld.json)
 python explore/e6r_analyze.py         # E6R: FoundIR with the 5-question decision (= results/e6r/summary.md)

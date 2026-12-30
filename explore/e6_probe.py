@@ -68,7 +68,8 @@ async def ask(client, model, url, text, **kw):
 async def probe_one(client, model, sid, url, formats):
     rec = {"yn": {}}
     yn_kw = dict(max_tokens=1, logprobs=True, top_logprobs=20)
-    qs = list(prompts.YN_QUESTIONS.items()) if "yn" in formats else []
+    qs = (list(prompts.YN_QUESTIONS.items()) if "yn" in formats else []) + \
+        (list(prompts.YN_LISTED.items()) if "listed" in formats else [])
     t0 = time.time()
     first = None
     if qs:  # first query alone: it fills the prefix cache for the others
@@ -159,7 +160,7 @@ if __name__ == "__main__":
     p.add_argument("--n", type=int, default=None, help="vstar: first n; mmerw_ocr: stratified n (300 is a subset of 1000)")
     p.add_argument("--ids", default=None, help="file of sample ids: probe only these")
     p.add_argument("--conds", nargs="+", required=True)
-    p.add_argument("--formats", nargs="+", default=["mc11", "yn"], choices=["mc11", "yn"])
+    p.add_argument("--formats", nargs="+", default=["mc11", "yn"], choices=["mc11", "yn", "listed"])
     p.add_argument("--concurrency", type=int, default=8)
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--api_url", default="http://localhost:18900/v1")

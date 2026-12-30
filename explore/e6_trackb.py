@@ -55,6 +55,20 @@ def _from_parquet(pattern, deg_col, clean_col, name):
     return _pairs_dirs(os.path.join(out_dir, "deg"), os.path.join(out_dir, "clean"), name)
 
 
+def _sice():
+    """SICE Part 1 (SICE authors' Google Drive): brightest frame of each 7- or 9-photo exposure sequence / reference.
+
+    The frame just after the middle one is not used: in 40 of 100 sequences it is not brighter than the reference.
+    """
+    out = []
+    for lab in sorted(glob.glob(f"{D}/sice_full/Dataset_Part1/Label/*.JPG")):
+        seq = f"{D}/sice_full/Dataset_Part1/{os.path.basename(lab)[:-4]}"
+        n = len(glob.glob(f"{seq}/*.JPG"))
+        if n in (7, 9):
+            out.append((f"sice/{os.path.basename(seq)}", f"{seq}/{n}.JPG", lab))
+    return out
+
+
 def datasets():
     """{family: [(pair id, degraded path, clean path)]}."""
     lol = _pairs_dirs(f"{D}/lol/test/low", f"{D}/lol/test/high", "lol_test") + \
@@ -63,7 +77,7 @@ def datasets():
         _pairs_dirs(f"{D}/nhhaze/data/test/hazy", f"{D}/nhhaze/data/test/clean", "nhhaze_test")
     rain = _pairs_dirs(f"{D}/realrain/RealRain-1k-H/test/input", f"{D}/realrain/RealRain-1k-H/test/target", "realrain_H")
     snow = _pairs_dirs(f"{D}/snow100k/Snow100K/test2000/Snow", f"{D}/snow100k/Snow100K/test2000/Gt", "snow100k")
-    out = {"lowlight": lol, "haze": haze, "rain": rain, "snow": snow}
+    out = {"lowlight": lol, "haze": haze, "rain": rain, "snow": snow, "overexposure": _sice()}
     for fam, (name, pattern, dcol, ccol) in PARQUET.items():
         out[fam] = _from_parquet(pattern, dcol, ccol, name)
     return out
@@ -87,6 +101,8 @@ async def main(a):
     done = {(r["id"], r["cond"]) for r in map(json.loads, open(out_path))} if os.path.exists(out_path) else set()
     items = []
     for fam, pairs in datasets().items():
+        if a.families and fam not in a.families:
+            continue
         for pid, dp, cp in pick(pairs, a.n):
             for cond, p in (("real", dp), ("clean", cp)):
                 if (pid, cond) not in done:
@@ -120,6 +136,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--n", type=int, default=100)
     p.add_argument("--formats", nargs="+", default=["mc11", "yn"])
+    p.add_argument("--families", nargs="+", default=None, help="only these dataset families")
     p.add_argument("--concurrency", type=int, default=12)
     p.add_argument("--api_url", default="http://localhost:18900/v1")
     p.add_argument("--model", default=None)

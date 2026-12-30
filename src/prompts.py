@@ -114,6 +114,10 @@ YN_QUESTIONS = {
     "underwater": "Does this image have an underwater color cast, a blue-green tint with red colors lost?",
     "degraded": "Is the visual quality of this image degraded?",
 }
+# One yes/no question that lists the seven types (the E6R generic question lists four).
+YN_LISTED = {"listed": ("Is this image affected by any of these degradations: low light (too dark), overexposure "
+                        "(too bright), blur (out of focus), haze or fog, rain streaks, snowflakes, or an underwater "
+                        "color cast?")}
 
 # Stage-1 decision for Experiment B (self_global): should the whole image be deblurred before the
 # unchanged DeepEyes episode? Separate single-turn query, so the DeepEyes prompt above stays untouched.
