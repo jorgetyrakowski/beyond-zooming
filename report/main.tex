@@ -113,29 +113,36 @@ In conclusion, our contributions are as follows:
   following the same strategy as our proposed pipeline.
 \end{itemize}
 
-\section{Related work}
+
+\section{Related Work}
 \label{sec:related}
 
-DeepEyes~\cite{zheng2026deepeyes} trains Qwen2.5-VL-7B~\cite{bai2025qwen25vl} with reinforcement learning (RL) to call a zoom tool during its reasoning.
-The tool only crops, so it cannot recover lost detail.
-R-Bench~\cite{li2024rbench} shows that multimodal models are much less robust to corrupted images than humans.
-Robust-R1~\cite{tang2026robustr1} trains a model to reason about the degradation in text, and CLEAR~\cite{hao2026clear} trains a unified model that generates a restored image before it answers.
-In image restoration, FoundIR~\cite{li2025foundir} handles many degradations with one model, and agents such as 4KAgent~\cite{zuo2025fourkagent} select restoration tools to improve image quality.
-We combine the two sides: we keep DeepEyes and the restorers as they are, and we ask when and where a restorer helps the model answer.
+DeepEyes~\cite{zheng2026deepeyes} trains Qwen2.5-VL-7B~\cite{bai2025qwen25vl} through reinforcement learning (RL) to actively inspect image regions using a zoom tool.
+However, zooming only enlarges the selected region and cannot recover visual details lost to degradation.
+R-Bench~\cite{li2024rbench} demonstrates that large multimodal models remain vulnerable to real-world image corruptions.
+To improve robustness, Robust-R1~\cite{tang2026robustr1} incorporates degradation-aware reasoning, while CLEAR~\cite{hao2026clear} jointly optimizes visual restoration and reasoning within a unified multimodal model.
+
+On the image restoration side, FoundIR~\cite{li2025foundir} addresses multiple degradation types through a generalist-and-specialist framework, while 4KAgent~\cite{zuo2025fourkagent} uses an agentic approach to plan and execute image enhancement operations.
+Unlike approaches that jointly train restoration and reasoning, we integrate existing restoration models into DeepEyes and investigate when, where, and how restoration improves downstream visual reasoning.
+We further examine degradation-aware tool selection and RL-based adaptation of tool-use behavior.
+
+
 
 \section{Setup}
 \label{sec:setup}
 
-V*~\cite{wu2024vstar} has 191 questions about small objects in large photos.
-From MME-RealWorld~\cite{zhang2025mmerealworld}, we use 1,000 questions of the OCR task (``OCR'' below), 200 for each of its five categories.
-We shuffle the answer options, because the correct option in the V* files is always A.
+We evaluate on two benchmarks.
+V*~\cite{wu2024vstar} contains 191 questions requiring the identification of small visual details in high-resolution images.
+For MME-RealWorld~\cite{zhang2025mmerealworld}, we use 1,000 questions from the OCR task (``OCR'' below), stratified into 200 questions from each of its five categories.
+We shuffle the answer options for V*, where the correct option is originally always A, to reduce positional bias.
 
-No public benchmark pairs clean and degraded images with questions, so we degrade the benchmark images ourselves.
-Our experiments cover twelve types in two groups, and low light is in both.
-The first group has six common image degradations: motion blur, Gaussian blur, $\times 4$ low resolution, low light, noise, and JPEG compression.
-We use it in \cref{sec:where} to find out what to restore, and we use its motion blur again in \cref{sec:rl}.
-The second group has seven types that a camera meets outdoors, at three severities: low light, overexposure, defocus blur, haze, rain, snow, and underwater color (\cref{fig:deg}).
-We use it in \cref{sec:when,sec:which} to build and test the full pipeline.
+Since the benchmarks do not provide paired clean and degraded images for the same questions, we synthetically degrade their original images.
+Our experiments cover twelve distinct degradation types across two groups, with low light shared between them.
+The first group includes motion blur, Gaussian blur, $\times 4$ low resolution, low light, noise, and JPEG compression.
+We use this group in \cref{sec:where} to compare crop-level and whole-image restoration, and revisit motion blur in \cref{sec:rl}.
+The second group covers seven degradation types at three severity levels: low light, overexposure, defocus blur, haze, rain, snow, and underwater color distortion (\cref{fig:deg}).
+We use this group in \cref{sec:when,sec:which} to evaluate degradation recognition and restoration selection.
+Randomized degradation parameters are determined by the sample ID, allowing consistent reconstruction of degraded images across runs.
 
 \begin{figure}[t]
   \centering
@@ -144,13 +151,16 @@ We use it in \cref{sec:when,sec:which} to build and test the full pipeline.
   \label{fig:deg}
 \end{figure}
 
-Each question is asked on the clean image and on its degraded copies, so all comparisons use the same questions.
+Each question is evaluated on both its clean image and corresponding degraded versions, keeping the questions and answer options fixed across conditions.
+We use DeepEyes-7B with greedy decoding and its original prompt unless an additional tool is introduced.
+We report answer accuracy as our primary evaluation metric.
 
-We use DeepEyes-7B with greedy decoding, and with its original prompt unless we add a tool.
-Even with the same input, two runs of DeepEyes give a different answer to 2 to 3\% of the questions, and to up to 7\% for defocus blur on different machines.
-So the same condition can differ by about 2 points between tables.
-For example, DeepEyes alone on low-light V* images scores 78.0\% in \cref{tab:where} and 80.1\% in \cref{tab:main}.
-We therefore compare numbers only within a table.
+Despite greedy decoding, repeated runs can produce different answers.
+In our experiments, approximately 2--3\% of predictions differ between runs under the same condition, increasing to as much as 7\% for defocus blur across machines.
+Consequently, accuracy can vary slightly across independently executed experiments.
+For example, DeepEyes alone achieves 78.0\% on low-light V* images in \cref{tab:where}, compared with 80.1\% in \cref{tab:main}.
+We therefore interpret accuracy differences primarily within the same table and experimental setting.
+
 
 \section{What to restore: the crop or the image?}
 \label{sec:where}
