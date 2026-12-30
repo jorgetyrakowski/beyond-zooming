@@ -13,6 +13,9 @@ DEGRADATION_TYPES = ["low_resolution", "blur", "noise", "low_light", "jpeg_artif
 # Typed restoration tool (point 5: the model also decides *which* restoration).
 RESTORE_TOOL_TYPED = ('{"type":"function","function":{"name":"image_restore_tool","description":"Restore a region of the image whose visual quality is too poor to answer the question. It crops the region given by the bounding box and removes the specified type of degradation, returning an enhanced version with recovered details. Use it when a zoomed-in region is still unclear.","parameters":{"type":"object","properties":{' + _BBOX_PARAM + ',"degradation":{"type":"string","enum":["low_resolution","blur","noise","low_light","jpeg_artifacts"],"description":"The type of degradation affecting the region: low_resolution (too few pixels, pixelated), blur (out of focus or motion blur), noise (grainy random speckles), low_light (too dark, underexposed), jpeg_artifacts (blocky compression artifacts)."},"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox_2d","degradation"]}}}')
 
+# E7: the typed tool over the E6 degradation types (descriptions follow the E6 probe options).
+RESTORE_TOOL_TYPED7 = ('{"type":"function","function":{"name":"image_restore_tool","description":"Restore a region of the image whose visual quality is too poor to answer the question. It crops the region given by the bounding box and removes the specified type of degradation, returning an enhanced version with recovered details. Use it when a zoomed-in region is still unclear.","parameters":{"type":"object","properties":{' + _BBOX_PARAM + ',"degradation":{"type":"string","enum":["low_light","overexposure","blur","haze","rain","snow","underwater"],"description":"The type of degradation affecting the image: low_light (too dark, underexposed), overexposure (too bright, washed-out highlights), blur (out of focus or motion blur), haze (grey, low-contrast veil of haze or fog), rain (rain streaks over the image), snow (snowflakes over the image), underwater (blue-green color cast, red colors lost)."},"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox_2d","degradation"]}}}')
+
 
 def system_prompt(tools):
     return """You are a helpful assistant.
@@ -41,7 +44,7 @@ USER_PROMPT_RESTORE = "\nThink first, call **image_zoom_in_tool** or **image_res
 
 QUESTION_TMPL = "Question: {question}\nOptions: {options}\n"
 
-ABC = "ABCDEFGH"
+ABC = "ABCDEFGHIJK"
 
 
 def format_options(options):
@@ -60,6 +63,8 @@ def build(mode):
         return system_prompt([ZOOM_TOOL, RESTORE_TOOL_GENERIC]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
     if mode == "restore_typed":
         return system_prompt([ZOOM_TOOL, RESTORE_TOOL_TYPED]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
+    if mode == "restore_typed7":
+        return system_prompt([ZOOM_TOOL, RESTORE_TOOL_TYPED7]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
     raise ValueError(mode)
 
 
@@ -70,3 +75,28 @@ PROBE_OPTIONS = ["No visible degradation (clean image)", "Low resolution (pixela
 PROBE_LABELS = ["clean", "lowres", "blur", "noise", "lowlight", "jpeg"]
 PROBE_QUESTION = ("Which type of image quality degradation most affects this image? "
                   "Answer with the option's letter from the given choices directly.")
+
+
+# E6: 11-way naming probe (F1) and per-type yes/no probes (F2).
+PROBE11 = [("No visible degradation (clean image)", "clean"),
+           ("Low resolution (pixelated, too few pixels)", "lowres"),
+           ("Blur (out of focus or motion blur)", "blur"),
+           ("Noise (grainy random speckles)", "noise"),
+           ("JPEG compression artifacts (blocky)", "jpeg"),
+           ("Low light (too dark, underexposed)", "lowlight"),
+           ("Overexposure (too bright, washed-out highlights)", "overexposure"),
+           ("Haze or fog (grey, low-contrast veil)", "haze"),
+           ("Rain (rain streaks over the image)", "rain"),
+           ("Snow (snowflakes over the image)", "snow"),
+           ("Underwater color cast (blue-green tint, red colors lost)", "underwater")]
+YN_SUFFIX = " Answer yes or no."
+YN_QUESTIONS = {
+    "lowlight": "Is this image too dark or underexposed?",
+    "overexposure": "Is this image overexposed, too bright with washed-out highlights?",
+    "blur": "Is this image blurry or out of focus?",
+    "haze": "Is this image covered by haze or fog, a grey low-contrast veil?",
+    "rain": "Are there rain streaks over this image?",
+    "snow": "Are there snowflakes over this image?",
+    "underwater": "Does this image have an underwater color cast, a blue-green tint with red colors lost?",
+    "degraded": "Is the visual quality of this image degraded?",
+}

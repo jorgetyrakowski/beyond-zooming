@@ -3,7 +3,7 @@ import re
 
 import numpy as np
 
-ABC = "ABCDEFGH"
+ABC = "ABCDEFGHIJK"
 
 
 def _norm(s):

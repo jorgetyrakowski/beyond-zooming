@@ -1,0 +1,239 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage{fontspec}
+% Noto Sans CJK collection: face 3 is Traditional Chinese.
+\setmainfont{NotoSansCJK}[Path=/usr/share/fonts/opentype/noto/, Extension=.ttc, UprightFont=*-Regular, BoldFont=*-Bold, FontIndex=3]
+\setmonofont{NimbusMonoPS}[Path=/usr/share/fonts/opentype/urw-base35/, Extension=.otf, UprightFont=*-Regular, BoldFont=*-Bold, Scale=0.95]
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip = 0pt plus 1pt
+\input{style}
+\definecolor{missred}{HTML}{B03A2E}
+\newcommand{\miss}[1]{\textcolor{missred}{#1}}
+\renewcommand{\footertext}{beyond-zooming / 實驗 E6 報告（劣化偵測）}
+\renewcommand{\figurename}{圖}
+\renewcommand{\tablename}{表}
+\crefname{figure}{圖}{圖}
+\crefname{table}{表}{表}
+\crefname{section}{第}{第}
+\creflabelformat{section}{#2#1 節#3}
+
+\begin{document}
+\reporttitle{實驗 E6：DeepEyes 能否偵測更多影像劣化類型？}
+{7 種劣化 $\times$ 3 個 severity，V* 與 MME-RealWorld OCR + 真實照片 + Qwen2.5-VL 對照 $\cdot$ Yi-Hsiang Ho，Team 11 $\cdot$ 2026-12-17}
+
+\tlbox{\textbf{TL;DR.}
+我測試 DeepEyes 能不能認出 7 種新的影像劣化：低光、過曝、defocus 模糊、霧、雨、雪、水下色偏。
+只要針對每一種分別問「這張圖有沒有 X？」，大部分都認得出來。
+雨、雪、低光不管輕重都抓得到。
+Defocus 模糊、過曝、水下從 severity 2 開始抓得到。
+霧比較弱，要到 severity 3 才抓得到。}
+\tlbox{抓不到的只有輕微的霧、輕微的水下色偏和輕微的過曝，而這些在 V* 上最多只讓準確率掉 3.7 分。
+傷害最大的 defocus 模糊（最多掉 42.4 分）在每個 severity 都抓得到。
+所以模型自己的 yes/no 回答，可以直接用來決定何時呼叫 restore 工具。}
+\tlbox{兩個要注意的點。
+(1) 不要問「這張圖的品質有沒有變差？」這種泛用問題。
+模型會把雨和雪當成場景內容，而不是畫質缺陷，所以觸發條件要逐類型問。
+(2) 原始的 Qwen2.5-VL-7B 結果跟 DeepEyes 幾乎一樣，代表 RL 訓練沒有改變模型「看得到什麼」。}
+
+\section{實驗設定}
+E5a 發現 DeepEyes 認得出模糊和低光，但會把低解析度和 JPEG 的影像當成「乾淨」。
+E6 問的是：它能不能再偵測另外六種劣化，讓它自己的回答可以決定何時呼叫 restore 工具。
+\Cref{tab:deg} 列出這些劣化，\cref{fig:examples} 是同一個場景套上各種劣化的樣子。
+每種劣化都是確定性的：亂數種子來自影像 id，所以同一張圖、同一個條件，每次產生的結果都相同。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}l Y l@{}}
+    \toprule
+    劣化 & 產生方式 & severity 1 / 2 / 3 \\
+    \midrule
+    低光 & 調暗並套 gamma 曲線（E5a 原有版本） & gamma 1.5 / 2.0 / 2.5 \\
+    過曝 & 在線性光域乘上曝光增益，再截斷 & +1 / +2 / +3 EV \\
+    defocus 模糊 & 圓盤（pillbox）kernel & 半徑 3 / 6 / 12 px \\
+    霧 & $I = J t + A (1 - t)$，透射率 $t$ 全圖一致，大氣光 $A$ = 0.85 到 0.95 & $t$ = 0.7 / 0.5 / 0.3 \\
+    雨 & 斜向雨絲（$\pm$20\textdegree）加上輕微霧化 & 密度 $\times$1 / $\times$2 / $\times$4 \\
+    雪 & 遠處小雪花、近處大而柔的雪花，加上輕微霧化 & 密度 $\times$1 / $\times$2 / $\times$4 \\
+    水下 & 紅光最先被吸收、藍光最後（$e^{-b_c d}$），藍綠色背景光 & 深度 $d$ = 0.5 / 1.5 / 3.0 \\
+    \bottomrule
+  \end{tabularx}
+  \caption{劣化類型。像素大小以短邊 1024 px 為準，並隨影像大小縮放。程式中的過曝與霧名為 \texttt{overexposure\_ev} 與 \texttt{haze\_veil}，與 D 階段的 \texttt{overexposure} 和 \texttt{haze} 不同。D 階段的過曝大約強 0.5 EV。}
+  \label{tab:deg}
+\end{table}
+
+\begin{itemize}
+  \item 合成資料：V* \cite{vstar}（191 張）與 MME-RealWorld OCR \cite{mmerw} 的 300 題子集。每張圖有 27 個條件：乾淨、7 種劣化 $\times$ 3 個 severity，以及 E5a 的 5 種劣化（severity 2）。
+  \item 真實資料：六個成對資料集，每個 76 到 100 對。每一對是同一場景的劣化照片與參考照片（\cref{sec:real}）。
+  \item 模型：DeepEyes-7B \cite{deepeyes}，以及 RL 之前的 Qwen2.5-VL-7B-Instruct \cite{qwen25vl}，都用 vLLM 執行。
+  \item Probe F1：11 選 1 的選擇題（乾淨與 10 種劣化），每張圖的選項順序重新打亂。
+  \item Probe F2：每種劣化一題 yes/no，另加一題泛用問題「這張圖是否劣化？」。分數為 p(yes)，也就是第一個回答 token 為「yes」的機率。兩種 probe 都看整張圖，不使用工具。
+  \item 偵測率：我在 p(yes) 上設一個門檻，讓同一批影像的乾淨版本只有 5\% 超過門檻。TPR（偵測率）是劣化影像超過這個門檻的比例。TPR 至少 80\% 就算通過，這個門檻是跑實驗之前就訂好的。
+  \item 準確率損失：DeepEyes 照常回答 benchmark 題目（可以 zoom，不做 restore），乾淨圖和劣化圖各跑一次。損失是乾淨準確率減去劣化準確率，單位是百分點（「分」）。我用精確 McNemar 檢定逐題比較兩次結果。
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.64\linewidth]{e6_examples.png}
+  \caption{在一張自製街景上套用各種劣化，做法與實驗完全相同。每格是影像中央一半的區域。資料集授權不允許轉載 benchmark 影像，所以改用自製場景。}
+  \label{fig:examples}
+\end{figure}
+
+\section{合成資料的偵測結果}
+7 種劣化在兩個 benchmark 的 severity 3 全部通過（\cref{tab:tpr}）。
+雨、雪、低光在每個 severity 都通過。
+漏掉的是輕微的全域變化：霧的 severity 1 和 2、水下的 severity 1、過曝的 severity 1。
+這種圖看起來仍像一張正常照片，只是對比或白平衡有點不同，所以在 F1 中，模型對其中 78\% 到 95\% 回答「乾淨」。
+明顯的情況下 F1 與 F2 一致：在 severity 2，模型對雨、雪、模糊、低光的命名正確率都至少 80\%。
+低解析度和 JPEG 仍然偵測不到，與 E5a 相同。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{V*} & \multicolumn{3}{c}{OCR} \\
+    \cmidrule(lr){2-4}\cmidrule(l){5-7}
+    劣化 & sev 1 & sev 2 & sev 3 & sev 1 & sev 2 & sev 3 \\
+    \midrule
+    低光 & 100.0 & 100.0 & 100.0 & 97.0 & 100.0 & 100.0 \\
+    雨 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+    雪 & 100.0 & 100.0 & 100.0 & 99.7 & 100.0 & 100.0 \\
+    defocus 模糊 & 99.0 & 100.0 & 100.0 & \miss{73.3} & 97.7 & 100.0 \\
+    過曝 & \miss{66.5} & 99.5 & 100.0 & \miss{50.3} & 87.0 & 95.7 \\
+    水下 & \miss{16.2} & 100.0 & 100.0 & \miss{20.0} & 94.3 & 94.7 \\
+    霧 & \miss{19.9} & \miss{78.5} & 99.0 & \miss{21.7} & \miss{77.3} & 97.0 \\
+    \midrule
+    低解析度（E5a） & -- & \miss{33.0} & -- & -- & \miss{12.7} & -- \\
+    JPEG（E5a） & -- & \miss{20.9} & -- & -- & \miss{10.0} & -- \\
+    雜訊（E5a） & -- & 93.2 & -- & -- & \miss{76.7} & -- \\
+    \bottomrule
+  \end{tabular}
+  \caption{DeepEyes 的偵測率（F2 TPR，\%，誤報率 5\%）。紅色數值低於 80\% 的通過門檻。E5a 的類型使用泛用問題。每格 n = 191（V*）或 300（OCR）。}
+  \label{tab:tpr}
+\end{table}
+
+\section{偵測率與準確率損失}
+模型漏掉的類型，剛好也是傷害很小的類型（\cref{fig:harm}）。
+在 V* 上，漏掉的 4 個條件最多只損失 3.7 分，而且都不顯著（p $\geq$ 0.09）。
+Defocus 模糊的損失最大，severity 3 時達 42.4 分，而模型在每個 severity 都偵測得到。
+反過來的情況也存在：雪每次都被偵測到，但最多只損失 4.7 分（p = 0.06）。
+所以依照模型回答來觸發的工具，有時會 restore 其實不需要處理的圖。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\linewidth]{e6_harm_vs_detect_deepeyes.png}
+  \caption{偵測率（F2 TPR，誤報率 5\%）與 DeepEyes 不做 restore 時的準確率損失。左：V*，所有 severity（乾淨準確率 85.9\%）。右：OCR，severity 2（乾淨準確率 88.4\%）。點的大小代表 severity。虛線為 80\% 的通過門檻，點線為損失 2 分的位置。}
+  \label{fig:harm}
+\end{figure}
+
+\section{真實照片}
+\label{sec:real}
+真實照片在低光、霧、雪上與合成資料的結論一致（\cref{tab:real}）。
+雨和 defocus 較低，水下看起來像是失敗，但這些差距大多來自參考照片。
+UIEB 的參考照片本身也是水下照片，模型對它們全部回答「水下」，所以兩邊分不開。
+NH-HAZE2 和 RealRain-1k-H 分別有 46\% 和 27\% 的參考照片被答「yes」。
+這會把門檻拉高、讓 TPR 變低，即使模型對幾乎每一張劣化照片都回答「yes」。
+DPDD 的照片只有部分區域失焦，模型只對其中 38\% 回答「模糊」。
+Snow100K 是在真實照片上加合成的雪，而過曝我找不到真實的資料集。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}llrccrr@{}}
+    \toprule
+    資料集 & 類型 & n & AUROC & TPR (\%) & 劣化照片答 yes (\%) & 參考照片答 yes (\%) \\
+    \midrule
+    LOL \cite{lol} & 低光 & 100 & 1.000 & 100.0 & 100.0 & 1.0 \\
+    Snow100K \cite{snow100k} & 雪 & 100 & 0.992 & 98.0 & 98.0 & 0.0 \\
+    NH-HAZE2 \cite{nhhaze2} & 霧 & 90 & 0.990 & 94.4 & 100.0 & 45.6 \\
+    RealRain-1k-H \cite{realrain} & 雨 & 100 & 0.953 & \miss{72.0} & 97.0 & 27.0 \\
+    DPDD \cite{dpdd} & defocus 模糊 & 76 & 0.850 & \miss{42.1} & 38.2 & 5.3 \\
+    UIEB \cite{uieb} & 水下 & 90 & 0.635 & \miss{30.0} & 100.0 & 100.0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{DeepEyes F2 在真實成對照片上的結果。AUROC 是隨機抽一張劣化照片與一張參考照片時，劣化照片 p(yes) 較高的機率（0.5 等於亂猜）。TPR 以參考照片的誤報率 5\% 計算。「答 yes」指 p(yes) $>$ 0.5。}
+  \label{tab:real}
+\end{table}
+
+\section{類型之間的混淆}
+霧是最容易被混淆的問題（\cref{tab:cross}）。
+模糊影像的 p(霧) 約 0.48，霧影像的 p(過曝) 約 0.50。
+模糊、霧、過曝都會讓影像看起來變軟或褪色，這種重疊就是霧的偵測率最低的原因。
+雨影像的 p(雪) 也約有 0.25。
+
+泛用問題對天氣類劣化很弱。
+雨的平均 p(是否劣化) 只有 0.16、雪只有 0.09，而模糊是 0.98，可見模型把雨和雪當成場景的一部分。
+在 V* 上，泛用問題的 TPR 仍然很高，因為乾淨影像的 p(是否劣化) 接近 0。
+但在 OCR 的 severity 1，它的 TPR 降到雨 41\%、雪 15\%，在真實雨圖上的 AUROC 只有 0.25。
+
+\begin{table}[H]
+  \centering\small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}lcccccccc@{}}
+    \toprule
+    & \multicolumn{8}{c}{問題} \\
+    \cmidrule(l){2-9}
+    實際劣化 & 低光 & 過曝 & 模糊 & 霧 & 雨 & 雪 & 水下 & 是否劣化 \\
+    \midrule
+    乾淨 & 0.00 & 0.01 & 0.00 & 0.04 & 0.01 & 0.01 & 0.02 & 0.00 \\
+    低光 & \textbf{0.82} & 0.00 & 0.01 & 0.30 & 0.01 & 0.01 & 0.04 & 0.40 \\
+    過曝 & 0.02 & \textbf{0.80} & 0.11 & 0.14 & 0.02 & 0.01 & 0.13 & 0.52 \\
+    defocus 模糊 & 0.01 & 0.05 & \textbf{0.99} & 0.48 & 0.02 & 0.01 & 0.04 & 0.98 \\
+    霧 & 0.10 & 0.50 & 0.29 & \textbf{0.68} & 0.04 & 0.01 & 0.10 & 0.56 \\
+    雨 & 0.00 & 0.01 & 0.02 & 0.03 & \textbf{0.99} & 0.25 & 0.01 & 0.16 \\
+    雪 & 0.00 & 0.03 & 0.01 & 0.03 & 0.03 & \textbf{0.99} & 0.01 & 0.09 \\
+    水下 & 0.09 & 0.13 & 0.02 & 0.29 & 0.02 & 0.01 & \textbf{0.86} & 0.22 \\
+    \bottomrule
+  \end{tabular}
+  \caption{DeepEyes 在 V* severity 2 的平均 p(yes)。列是實際劣化，欄是問題。粗體為對應的問題。}
+  \label{tab:cross}
+\end{table}
+
+\section{假說驗證與 Qwen 對照}
+\Cref{tab:hyp} 檢驗計畫中的五個假說。
+Qwen2.5-VL-7B-Instruct 是 RL 之前的同一個 backbone，它的結果與 DeepEyes 相同：AUROC 差距都在 0.011 以內，TPR 差距都在 4.4 分以內。
+完整的 Qwen 結果在 \texttt{results/e6/summary\_qwen.md}。
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.6cm} l Y@{}}
+    \toprule
+    假說 & 結果 & 證據 \\
+    \midrule
+    H1. 全域變化（低光、過曝、霧、水下）在 severity 2 與 3 能被偵測到。 & 大致成立 & 除了霧的 severity 2（77\% 到 79\%）之外全部通過。 \\
+    \addlinespace
+    H2. Defocus 模糊在 severity 1 常被漏掉。 & 部分成立 & OCR 漏掉（73\%），但 V* 偵測得到（99\%）。 \\
+    \addlinespace
+    H3. 泛用問題會漏掉雨和雪。 & 部分成立 & 平均 p(是否劣化) 雨 0.16、雪 0.09。OCR 與真實雨圖的 TPR 低，但 V* 上仍高。 \\
+    \addlinespace
+    H4. 可偵測與有傷害不一定重疊。 & 成立 & 雪每次都被偵測到，但最多只損失 4.7 分。霧的 severity 2 沒有損失。 \\
+    \addlinespace
+    H5. RL 沒有改變模型偵測得到的類型。 & 成立 & Qwen 與 DeepEyes 的差距在 AUROC 0.011、TPR 4.4 分以內。 \\
+    \bottomrule
+  \end{tabularx}
+  \caption{E6 計畫中的假說與結果。}
+  \label{tab:hyp}
+\end{table}
+
+\section{限制與後續}
+這些結果有三個缺口。
+過曝沒有真實資料驗證，而 UIEB 和 NH-HAZE2 的參考照片並不是真正乾淨，所以水下和霧在真實資料上的 TPR 可能被低估。
+準確率損失只有 V* 跑了 3 個 severity，OCR 只跑了 severity 2。
+我也沒有做「先偵測再 restore」的實驗，因為現有的 restorer 只涵蓋低光和 defocus，而 E2 與 O2 已經量過它們（defocus 的 restore 沒有增益）。
+
+對 restore 工具而言，模型自己的 yes/no 回答可以當作觸發條件，適用於雨、雪、低光、模糊，以及其他類型的 severity 2 以上。
+下一步是為雨、雪、霧、水下接上 restorer，並像 E2b 一樣先量完美 restore 的上限。
+程式在 \texttt{explore/e6\_*.py} 與 \texttt{src/degrade.py}，結果在 \texttt{results/e6}、\texttt{e6b}、\texttt{e6h}，執行紀錄在 \texttt{results/JOURNAL.md} 的 E6 一節。
+
+\renewcommand{\refname}{參考文獻}
+{\footnotesize
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{vstar} P. Wu and S. Xie. V*: Guided visual search as a core mechanism in multimodal LLMs. CVPR, 2024.
+\bibitem{mmerw} Y.-F. Zhang et al. MME-RealWorld: Could your multimodal LLM challenge high-resolution real-world scenarios that are difficult for humans? ICLR, 2025.
+\bibitem{deepeyes} Z. Zheng et al. DeepEyes: Incentivizing ``thinking with images'' via reinforcement learning. arXiv:2505.14362, 2025.
+\bibitem{qwen25vl} S. Bai et al. Qwen2.5-VL technical report. arXiv:2502.13923, 2025.
+\bibitem{lol} C. Wei, W. Wang, W. Yang, and J. Liu. Deep Retinex decomposition for low-light enhancement. BMVC, 2018.
+\bibitem{snow100k} Y.-F. Liu, D.-W. Jaw, S.-C. Huang, and J.-N. Hwang. DesnowNet: Context-aware deep network for snow removal. IEEE TIP, 2018.
+\bibitem{nhhaze2} C. O. Ancuti, C. Ancuti, F.-A. Vasluianu, R. Timofte, et al. NTIRE 2021 NonHomogeneous dehazing challenge report. CVPR Workshops, 2021.
+\bibitem{realrain} W. Li, Q. Zhang, J. Zhang, Z. Huang, X. Tian, and D. Tao. Toward real-world single image deraining: A new benchmark and beyond. arXiv:2206.05514, 2022.
+\bibitem{dpdd} A. Abuolaim and M. S. Brown. Defocus deblurring using dual-pixel data. ECCV, 2020.
+\bibitem{uieb} C. Li, C. Guo, W. Ren, R. Cong, J. Hou, S. Kwong, and D. Tao. An underwater image enhancement benchmark dataset and beyond. IEEE TIP, 2019.
+\end{thebibliography}
+}
+\end{document}

@@ -1,0 +1,310 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage{fontspec}
+\setmainfont{NimbusSans}[Path=/usr/share/fonts/opentype/urw-base35/, Extension=.otf, UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic]
+\setmonofont{Nimbus Mono PS}[Scale=0.95]
+\input{style}
+\definecolor{missred}{HTML}{B03A2E}
+\newcommand{\miss}[1]{\textcolor{missred}{#1}}
+\renewcommand{\footertext}{beyond-zooming / Experiment E7 report (a restorer for each degradation type)}
+
+\begin{document}
+\reporttitle{Experiment E7: does a restorer for each degradation type help DeepEyes?}
+{7 types $\times$ 5 policies on V* and MME-RealWorld OCR at severity 2, V* at severity 3 $\cdot$ Yi-Hsiang Ho, Team 11 $\cdot$ 2026-12-20}
+
+\tlbox{\textbf{TL;DR.}
+I gave DeepEyes one restorer for each of the 7 E6 degradation types and compared two ways to trigger it.
+When the system decides, from the E6 yes/no probes, and restores the whole image before DeepEyes sees it, accuracy rises significantly on both benchmarks.
+This trigger is as good as an oracle that knows the true type.}
+\tlbox{When DeepEyes calls the restorer itself as a tool, accuracy does not change, the same as with a tool that does nothing.
+The model names the right type when it calls the tool, but for most types it calls the tool for only 11 to 51\% of the degraded images.
+Even a call with the right type gains at most 1.4 points, while the oracle gains 3 to 4 points on the same questions.}
+\tlbox{The gain follows the accuracy loss that the degradation causes.
+Defocus blur and severe low light gain the most, up to 18 points.
+Types that cost almost nothing, such as haze at severity 2 or most types on OCR, gain nothing.
+Overexposure is the exception: it costs 10 to 18 points on V*, and no restoration recovers it.}
+
+\section{Setup}
+E6 showed that DeepEyes detects the 7 types well when I ask about each type by name.
+E7 asks whether a restorer for each type turns this detection into higher accuracy.
+\Cref{tab:restorers} lists the restorers, and \cref{fig:examples} shows them on one scene.
+I picked each restorer by PSNR on 30 V* images at severity 2, among one to four recent candidates for each type.
+These 30 images are also test images, but the choice used only image quality, never answer accuracy.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}l Y c c@{}}
+    \toprule
+    Type & Restorer (training data) & PSNR before $\rightarrow$ after (dB) & Seconds per image \\
+    \midrule
+    low light & HVI-CIDNet \cite{cidnet} (LOL \cite{lol}) & 7.0 $\rightarrow$ 20.1 & 1.2 \\
+    overexposure & HVI-CIDNet (SICE \cite{sice}) & 11.0 $\rightarrow$ 17.3 & 1.2 \\
+    defocus blur & Restormer \cite{restormer} (DPDD \cite{dpdd}) & 22.0 $\rightarrow$ 23.7 & 1.7 \\
+    haze & DEA-Net \cite{deanet} (RESIDE outdoor \cite{reside}) & 12.9 $\rightarrow$ 30.3 & 0.6 \\
+    rain & Restormer (Rain13K) & 20.3 $\rightarrow$ 25.6 & 1.7 \\
+    snow & OneRestore \cite{onerestore} (Snow100K \cite{snow100k}) & 20.6 $\rightarrow$ 23.5 & 0.8 \\
+    underwater & red-channel compensation and gray world \cite{ancuti}, no learning & 15.8 $\rightarrow$ 20.1 & 0.3 \\
+    \bottomrule
+  \end{tabularx}
+  \caption{\textbf{Restorers.} PSNR is against the clean image, on 30 V* images at severity 2. Time is for a whole V* image on one RTX 4090.}
+  \label{tab:restorers}
+\end{table}
+
+Five policies decide when and how to restore:
+\begin{itemize}
+  \item Oracle: restore every image with the restorer of its true type. This is the upper bound for perfect detection.
+  \item Design A: first ask the 7 E6 yes/no questions (``Is this image X?''). If an answer passes its cutoff, restore the whole image with that type's restorer, and then let DeepEyes answer. Otherwise, the image stays as it is. The cutoffs let at most 5\% of the clean images through.
+  \item B1: give DeepEyes a restore tool next to its zoom tool. DeepEyes decides when to call it and names the type. The tool restores the region in the box that DeepEyes draws.
+  \item B2: the same tool, but it restores the whole image. The tool returns the box cut from the restored image, and later zooms also cut from it. The first image of the conversation stays degraded.
+  \item Placebo: the B1 tool, but it returns the region unchanged. It measures the effect of the new tool and prompt alone.
+\end{itemize}
+
+The data are V* \cite{vstar} (191 questions) and MME-RealWorld OCR \cite{mmerw} (1000 questions), both at severity 2.
+At severity 3, I ran only the oracle and Design A on V*, because B1 and B2 already failed at severity 2.
+The baseline, ``none'', is the E6 run of DeepEyes \cite{deepeyes} on the same degraded images without restoration.
+I report the change in accuracy against none in percentage points (``points''), with an exact McNemar test on the same questions.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\linewidth]{e7_examples.png}
+  \caption{\textbf{Restoration examples.} Each type on a made-up street scene, degraded as in the runs and restored with the restorer of \cref{tab:restorers}. Each panel is the center half of the image. The scene replaces a benchmark image, because the dataset licences do not allow redistribution.}
+  \label{fig:examples}
+\end{figure}
+
+\section{Results at severity 2}
+Design A and the oracle raise accuracy on both benchmarks, and B1, B2, and the placebo do not (\cref{tab:sev2}).
+Pooled over the 7 types, Design A gains 2.5 points on V* and 1.5 points on OCR (p $<$ 0.01).
+Its gap to the oracle is not significant (p $\geq$ 0.29), so the E6 probes are good enough as a trigger.
+B1 and B2 stay within 0.4 points of none, the same as the placebo.
+
+Most of the gain comes from defocus blur, about 10 points on both benchmarks.
+This differs from E2 and O2, where defocus restoration gave at most 2 points.
+Those runs used a Gaussian kernel, which removes the fine detail almost completely.
+E6 and E7 use a disk kernel, like a real out-of-focus lens, and Restormer is trained on real defocus.
+Rain, underwater, and low light add 3 to 5 points on V*.
+On clean images, no policy hurts.
+
+\begin{table}[H]
+  \centering\small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccccc@{\hspace{12pt}}cccccc@{}}
+    \toprule
+    & \multicolumn{6}{c}{V* (n = 191)} & \multicolumn{6}{c}{OCR (n = 1000)} \\
+    \cmidrule(lr{12pt}){2-7}\cmidrule(l){8-13}
+    Type & none & oracle & A & B1 & B2 & placebo & none & oracle & A & B1 & B2 & placebo \\
+    \midrule
+    clean & 85.9 & +0.0 & +0.5 & +0.5 & +1.6 & +0.0 & 88.4 & +0.0 & +0.4 & +0.7 & +0.4 & +0.6 \\
+    \midrule
+    low light & 80.1 & +4.2 & +3.7 & $-$0.5 & $-$0.5 & $-$1.0 & 87.8 & $-$0.4 & $-$0.5 & +0.3 & +0.0 & $-$0.1 \\
+    overexposure & 75.9 & +0.0 & $-$0.5 & $-$1.0 & $-$1.0 & +0.0 & 85.4 & +0.3 & $-$0.4 & $-$0.2 & $-$0.3 & +0.8 \\
+    defocus blur & 57.1 & \textbf{+9.9} & \textbf{+9.4} & +2.1 & \textbf{+5.8} & +2.6 & 60.5 & \textbf{+10.9} & \textbf{+10.3} & +1.3 & +0.6 & $-$1.4 \\
+    haze & 86.4 & $-$1.0 & $-$2.6 & $-$2.6 & $-$3.1 & $-$2.6 & 87.8 & $-$0.1 & +0.2 & $-$0.2 & +0.5 & +0.4 \\
+    rain & 79.1 & +3.1 & +3.1 & +1.0 & +1.6 & +1.6 & 86.3 & \textbf{+2.4} & \textbf{+2.2} & +0.1 & $-$0.2 & +0.2 \\
+    snow & 83.2 & +0.5 & +0.0 & $-$1.0 & +0.5 & $-$2.1 & 88.3 & $-$0.5 & $-$0.1 & $-$0.8 & $-$1.0 & $-$0.7 \\
+    underwater & 79.1 & +4.2 & \textbf{+4.7} & $-$0.5 & $-$1.0 & $-$1.6 & 87.8 & $-$0.8 & $-$0.9 & +0.0 & +0.2 & +0.3 \\
+    \midrule
+    7 types pooled & 77.3 & \textbf{+3.0} & \textbf{+2.5} & $-$0.4 & +0.3 & $-$0.4 & 83.4 & \textbf{+1.7} & \textbf{+1.5} & +0.1 & $-$0.0 & $-$0.1 \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Accuracy at severity 2.} ``none'' is the accuracy (\%) without restoration. The other columns are the change in points against none, on the same questions. On clean images, the oracle does not restore, so it equals none. A: Design A. Bold: McNemar p $<$ 0.05. Pooled p for the oracle and A: 0.001 and 0.006 (V*), $10^{-6}$ and $4 \times 10^{-6}$ (OCR).}
+  \label{tab:sev2}
+\end{table}
+
+\section{Severity 3 and the accuracy loss}
+At severity 3, the gain on V* doubles to 6.5 points for both the oracle and Design A (\cref{tab:sev3}).
+The restorers are the same, so the larger gain comes from the larger loss.
+\Cref{fig:gain} shows this for every type: a restorer can only win back accuracy that the degradation took away.
+Haze is the clearest case.
+At severity 2, haze costs nothing on V*, and restoring it loses 1 point.
+At severity 3, haze costs 4 points, and restoring it wins back 3.
+The same holds for OCR, where every type except defocus blur costs at most 3 points at severity 2, and gains at most 2.4 points.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Type & none & oracle & A \\
+    \midrule
+    low light & 69.1 & \textbf{+13.1} & \textbf{+12.0} \\
+    overexposure & 67.5 & +0.5 & +0.5 \\
+    defocus blur & 43.5 & \textbf{+17.8} & \textbf{+18.3} \\
+    haze & 81.7 & +3.1 & +2.6 \\
+    rain & 75.9 & +2.6 & +3.1 \\
+    snow & 81.2 & +3.1 & +3.1 \\
+    underwater & 73.8 & +5.2 & +5.8 \\
+    \midrule
+    7 types pooled & 70.4 & \textbf{+6.5} & \textbf{+6.5} \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Accuracy on V* at severity 3.} Same columns as \cref{tab:sev2}, n = 191. Pooled p $<$ $10^{-9}$ for both.}
+  \label{tab:sev3}
+\end{table}
+
+Overexposure does not follow this pattern.
+It costs 10 points at severity 2 and 18 points at severity 3, but the oracle gains at most 0.5.
+Overexposure clips the bright parts of the image to white, so their content is lost, not hidden.
+The restorer brings back the contrast (\cref{fig:examples}), but its PSNR stays at 17 dB, and the clipped details do not come back.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.74\linewidth]{e7_gain_vs_loss.png}
+  \caption{\textbf{Oracle gain against accuracy loss.} Each point is one type. The x-axis is the accuracy loss without restoration (clean accuracy minus degraded accuracy), and the y-axis is the gain of the oracle restorer, both in points. On the dashed line, the restorer wins back all of the loss. Only points with a loss above 9 points have a label.}
+  \label{fig:gain}
+\end{figure}
+
+\section{Why Design A matches the oracle}
+Design A matches the oracle because the probes pick the right type for most images (\cref{tab:decision}).
+For 6 of the 7 types, at least 91\% of the V* images get the right restorer.
+On clean images, the cutoffs restore 4\% (V*) and 6\% (OCR), and \cref{tab:sev2} shows no loss from this.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    True type & V*, severity 2 & V*, severity 3 & OCR, severity 2 \\
+    \midrule
+    clean (no restoration) & 96 & -- & 94 \\
+    low light & 98 & 99 & 96 \\
+    overexposure & 91 & 99 & 74 \\
+    defocus blur & 100 & 100 & 95 \\
+    haze & 41 & 76 & 22 \\
+    rain & 98 & 98 & 98 \\
+    snow & 100 & 100 & 99 \\
+    underwater & 95 & 98 & 76 \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Type accuracy of Design A.} Each cell is the share of images (\%) for which Design A finds the right degradation type, and so picks the right restorer. For clean images, right means that it finds no degradation and does not restore. Clean images do not depend on the severity, so they have one value per benchmark. n = 191 (V*) and 1000 (OCR) per type.}
+  \label{tab:decision}
+\end{table}
+
+\Cref{fig:confusion} shows what the wrong decisions pick instead.
+On V*, the main error is haze, and most of it goes to overexposure, the same confusion as in the E6 probes.
+On OCR, most errors go to none, so the image stays unrestored.
+This happens to 22\% of the overexposed, 26\% of the hazy, and 18\% of the underwater OCR images.
+The OCR cutoffs are higher than the V* cutoffs, because clean OCR images already get a higher p(yes), so a weak ``yes'' stays below them.
+These errors cost little, because haze at severity 2 and these three types on OCR cost at most 3 points.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{e7_confusion.png}
+  \caption{\textbf{Confusion matrices of Design A.} Rows are the true type, and columns are the type that Design A picks. ``none'' means no restoration. Each cell is the share of the row (\%), and empty cells are below 0.5\%. The diagonal is \cref{tab:decision}. The clean row is the same in both V* panels, because the severity does not change clean images. n = 191 (V*) and 1000 (OCR) per row.}
+  \label{fig:confusion}
+\end{figure}
+
+\section{Why DeepEyes does not restore by itself}
+B1 and B2 fail for two reasons.
+First, DeepEyes calls the restore tool too rarely (\cref{tab:calls}).
+When it calls the tool, the type is right for 86 to 100\% of the calls for 5 of the 7 types.
+But for most types, it calls the tool for only 11 to 51\% of the degraded images, and it answers the rest without restoration.
+Defocus blur is the exception: DeepEyes calls the tool for 67 to 89\% of the images, and it is the only type where B2 gains significantly (+5.8 on V*).
+
+The tool calls repeat the blind spots of the E6 probes.
+DeepEyes almost never names underwater (at most 0.5\% of the calls) and says low light instead.
+For haze, it names haze in only 42 to 46\% of the calls and often says overexposure.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{Images with a tool call (\%)} & \multicolumn{2}{c}{Calls that name the true type (\%)} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-5}
+    True type & V* & OCR & V* & OCR \\
+    \midrule
+    clean & 2.6 & 5.2 & -- & -- \\
+    low light & 37.2 & 26.1 & 95.8 & 89.7 \\
+    overexposure & 41.9 & 30.8 & 95.1 & 85.7 \\
+    defocus blur & 89.0 & 67.1 & 100.0 & 99.1 \\
+    haze & 39.8 & 29.3 & \miss{42.1} & \miss{45.6} \\
+    rain & 51.3 & 51.0 & 93.9 & 95.5 \\
+    snow & \miss{20.4} & 25.5 & 100.0 & 96.1 \\
+    underwater & \miss{11.0} & \miss{21.3} & \miss{0.0} & \miss{0.5} \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Restore tool calls of DeepEyes in B2, at severity 2.} The left two columns give the share of images for which DeepEyes calls the restore tool at least once. The right two columns look only at these calls and give the share that names the true type. For example, for low light on V*, DeepEyes calls the tool for 37.2\% of the images, and 95.8\% of these calls say low light. On clean images, every call is a false alarm, so the right columns are empty. Red: fewer than 25\% of the images get a call, or fewer than 50\% of the calls name the true type. B1 and the placebo are within 5 points of these values. n = 191 (V*) and 1000 (OCR) per type.}
+  \label{tab:calls}
+\end{table}
+
+Second, a call helps little even when it names the right type (\cref{tab:split}).
+On these questions, B1 and B2 gain 0 to 1.4 points over none, while the oracle gains 3 to 4 points.
+The likely reason is what DeepEyes looks at.
+In B1 and B2, only the boxes come from the restored image, and the first image of the conversation stays degraded, so DeepEyes still reads the whole scene from the degraded image.
+The oracle replaces the image before DeepEyes sees it.
+E2 and O2 found the same: restoring only what the model zooms into helps much less than restoring the whole view.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{\hspace{12pt}}cccc@{}}
+    \toprule
+    & & \multicolumn{4}{c}{V*} & \multicolumn{4}{c}{OCR} \\
+    \cmidrule(lr{12pt}){3-6}\cmidrule(l){7-10}
+    Policy & First restore call & n & none & policy & oracle & n & none & policy & oracle \\
+    \midrule
+    B1 & right type & 475 & 72.4 & +0.0 & +3.2 & 2056 & 77.7 & \textbf{+1.4} & \textbf{+3.8} \\
+    & wrong type & 85 & 83.5 & +0.0 & +3.5 & 561 & 90.0 & $-$0.7 & $-$0.9 \\
+    & no call & 777 & 79.5 & $-$0.6 & \textbf{+2.8} & 4383 & 85.2 & $-$0.4 & \textbf{+1.0} \\
+    \midrule
+    B2 & right type & 477 & 72.3 & +1.0 & \textbf{+4.0} & 2029 & 77.0 & +1.1 & \textbf{+4.3} \\
+    & wrong type & 78 & 84.6 & +1.3 & +1.3 & 482 & 88.8 & $-$0.6 & $-$1.2 \\
+    & no call & 782 & 79.5 & $-$0.3 & \textbf{+2.6} & 4489 & 85.7 & $-$0.5 & \textbf{+0.8} \\
+    \midrule
+    placebo & right type & 460 & 72.6 & $-$0.7 & +3.3 & 2017 & 77.0 & +0.5 & \textbf{+4.1} \\
+    & wrong type & 91 & 82.4 & +0.0 & +2.2 & 535 & 90.1 & $-$0.7 & $-$0.9 \\
+    & no call & 786 & 79.4 & $-$0.4 & \textbf{+2.9} & 4448 & 85.5 & $-$0.2 & \textbf{+0.9} \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Accuracy by restore call, at severity 2.} The questions of the 7 types are split by the first restore call of each policy: a call that names the true type, a call with another type, or no call. Each policy has its own split, so n differs. ``none'' is the accuracy (\%) without restoration on the same questions, and the policy and oracle columns are the change in points against none. Bold: McNemar p $<$ 0.05.}
+  \label{tab:split}
+\end{table}
+
+\section{Hypotheses, limits, and next steps}
+\Cref{tab:hyp} checks the four hypotheses of the E7 plan.
+The plan tested them on a mixed set with one random type per image.
+I ran each type as its own set instead, and the pooled row of \cref{tab:sev2} takes the place of the mixed set.
+
+\begin{table}[H]
+  \centering\small
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{5.2cm} l Y@{}}
+    \toprule
+    Hypothesis & Result & Evidence \\
+    \midrule
+    H1. Design A beats none, and its gap to the oracle is not significant. & yes & +2.5 (V*) and +1.5 (OCR), p $<$ 0.01. Gap to the oracle p $\geq$ 0.29. \\
+    \addlinespace
+    H2. B is not better than none. & yes & B1 and B2 stay within 0.4 points of none, the same as the placebo. \\
+    \addlinespace
+    H3. The gain comes mainly from rain, underwater, and low light on V*, and is below 2 points on OCR. & partly & The oracle gains 1.7 on OCR. But defocus blur gives the largest gain on both benchmarks. \\
+    \addlinespace
+    H4. Defocus blur and overexposure are detected, but even the oracle does not recover them. & half & True for overexposure (at most +0.5). False for defocus blur (+9.9 and +17.8). \\
+    \bottomrule
+  \end{tabularx}
+  \caption{\textbf{Hypotheses of the E7 plan and their results.}}
+  \label{tab:hyp}
+\end{table}
+
+These results have three limits.
+All degradations are synthetic, and the real photo sets of E6 have no questions, so I cannot measure accuracy on real degradations.
+Each condition ran once, and on V* one question is 0.5 points, so the gain of a single type below about 5 points is rarely significant.
+OCR and the B designs ran only at severity 2, where most OCR types cost almost nothing.
+
+For a system, Design A is the trigger to use.
+It costs 7 short yes/no prompts and at most one restoration (0.3 to 1.7 seconds) per image, and it gets almost all of the oracle gain.
+B would need two changes: DeepEyes must call the tool for every degraded image, for example after training on the tool calls, and the restored image must replace the first image of the conversation.
+The code is in \texttt{explore/e7\_*.py}, \texttt{src/restorers\_e7.py}, and the E7 policies in \texttt{src/agent.py}, and the results are in \texttt{results/e7}.
+
+\renewcommand{\refname}{References}
+{\footnotesize
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{vstar} P. Wu and S. Xie. V*: Guided visual search as a core mechanism in multimodal LLMs. CVPR, 2024.
+\bibitem{mmerw} Y.-F. Zhang et al. MME-RealWorld: Could your multimodal LLM challenge high-resolution real-world scenarios that are difficult for humans? ICLR, 2025.
+\bibitem{deepeyes} Z. Zheng et al. DeepEyes: Incentivizing ``thinking with images'' via reinforcement learning. arXiv:2505.14362, 2025.
+\bibitem{cidnet} Q. Yan, Y. Feng, C. Zhang, G. Pang, K. Shi, P. Wu, W. Dong, J. Sun, and Y. Zhang. HVI: A new color space for low-light image enhancement. CVPR, 2025.
+\bibitem{restormer} S. W. Zamir, A. Arora, S. Khan, M. Hayat, F. S. Khan, and M.-H. Yang. Restormer: Efficient transformer for high-resolution image restoration. CVPR, 2022.
+\bibitem{deanet} Z. Chen, Z. He, and Z.-M. Lu. DEA-Net: Single image dehazing based on detail-enhanced convolution and content-guided attention. IEEE TIP, 2024.
+\bibitem{onerestore} Y. Guo, Y. Gao, Y. Lu, H. Zhu, R. W. Liu, and S. He. OneRestore: A universal restoration framework for composite degradation. ECCV, 2024.
+\bibitem{ancuti} C. O. Ancuti, C. Ancuti, C. De Vleeschouwer, and P. Bekaert. Color balance and fusion for underwater image enhancement. IEEE TIP, 2018.
+\bibitem{lol} C. Wei, W. Wang, W. Yang, and J. Liu. Deep Retinex decomposition for low-light enhancement. BMVC, 2018.
+\bibitem{sice} J. Cai, S. Gu, and L. Zhang. Learning a deep single image contrast enhancer from multi-exposure images. IEEE TIP, 2018.
+\bibitem{dpdd} A. Abuolaim and M. S. Brown. Defocus deblurring using dual-pixel data. ECCV, 2020.
+\bibitem{reside} B. Li, W. Ren, D. Fu, D. Tao, D. Feng, W. Zeng, and Z. Wang. Benchmarking single-image dehazing and beyond. IEEE TIP, 2019.
+\bibitem{snow100k} Y.-F. Liu, D.-W. Jaw, S.-C. Huang, and J.-N. Hwang. DesnowNet: Context-aware deep network for snow removal. IEEE TIP, 2018.
+\end{thebibliography}
+}
+\end{document}

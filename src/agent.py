@@ -17,6 +17,11 @@ Policies (cfg.policy):
   prompt_generic  image_restore_tool exposed in the prompt; implementation = cfg.restore_impl
   prompt_typed    typed image_restore_tool (degradation arg) exposed; impl = FAMILY_TOOL[arg]
   placebo         image_restore_tool exposed but returns the crop unchanged
+  probe_global    E7 design A: the E6 yes/no probes pick the type (cfg.decisions), its restorer runs on the whole image
+  prompt_typed7   E7 design B1: typed tool over the E6 types; the called restorer runs on the boxed region
+  prompt_typed7_global  E7 design B2: same tool; the call swaps in the whole restored image (precomputed cache;
+                  a miss is queued to cfg.defer_queue and the episode is not recorded)
+  placebo7        the typed-7 tool, returning the region unchanged
   clean_crop      upper bound for crop restoration: every zoom crop is replaced by the same region of the
                   CLEAN image at its original resolution (a perfect restorer)
 
@@ -45,6 +50,11 @@ MIN_PIXELS = 4 * 28 * 28
 MAX_PIXELS = 16384 * 28 * 28
 
 _restore_lock = asyncio.Lock()
+TYPED7 = ("prompt_typed7", "prompt_typed7_global", "placebo7")
+
+
+class Deferred(Exception):
+    """Design B2 needs a whole-image restoration that is not cached yet."""
 
 
 def smart_resize(height, width, factor=IMAGE_FACTOR, min_pixels=MIN_PIXELS, max_pixels=MAX_PIXELS):
@@ -151,6 +161,9 @@ class Episode:
         self.log["visual_tokens"] += vis_tokens(img)
         return {"type": "image_url", "image_url": {"url": "file://" + os.path.abspath(p)}}
 
+    def _cond(self):
+        return "clean" if self.deg in (None, "clean") or not self.sev else f"{self.deg}{self.sev}"
+
     def _family(self):
         return degrade.FAMILY.get(self.deg.split("+")[0], "clean") if self.deg else "clean"
 
@@ -200,6 +213,27 @@ class Episode:
         rec["applied"] = tool
         return [crop, restored] if self.cfg.return_both else [restored]
 
+    async def _typed7(self, args, box, crop, rec):
+        """E7 designs B1 / B2 / placebo7: the restorer named by the model's `degradation` argument."""
+        arg = str(args.get("degradation", "")).strip().lower()
+        fam = restorers.restorers_e7.TYPED7_ARG_FAMILY.get(arg)
+        tool = None if self.cfg.policy == "placebo7" else restorers.restorers_e7.FAMILY_E7.get(fam)
+        rec["typed_arg"], rec["applied"] = arg, tool or "identity"
+        if tool is None:
+            return [crop]
+        if self.cfg.policy == "prompt_typed7":
+            restored, dt = await _restore(tool, crop)
+            self.log["restore_time"] += dt
+            return [restored]
+        cache = global_cache_path(self.s.id, self.deg, self.sev, tool)
+        if not os.path.exists(cache):
+            with open(self.cfg.defer_queue, "a") as f:
+                f.write(json.dumps({"id": self.s.id, "image": self.s.image_path, "deg": self.deg, "sev": self.sev,
+                                    "tool": tool}) + "\n")
+            raise Deferred(tool)
+        self.full = Image.open(cache).convert("RGB")  # later zooms crop the restored image
+        return [self.full.crop(box)]
+
     async def _tool(self, name, args, rec):
         crop_box = parse_bbox(args, self.W, self.H, self.sx, self.sy)
         bm = getattr(self.cfg, "box_map", None)
@@ -215,6 +249,8 @@ class Episode:
         rec["crop_size"] = crop.size
         if name == "image_zoom_in_tool":
             imgs = await self._zoom_postprocess(crop, rec)
+        elif name == "image_restore_tool" and self.cfg.policy in TYPED7:
+            imgs = await self._typed7(args, crop_box, crop, rec)
         elif name == "image_restore_tool" and self.cfg.policy in ("prompt_generic", "prompt_typed", "placebo"):
             tool = None
             if self.cfg.policy == "placebo":
@@ -253,6 +289,10 @@ class Episode:
             fam = rules.classify(feat, cfg.rules)
             self.log["rule_features"], self.log["rule_family"] = feat, fam
             tool = restorers.FAMILY_TOOL[fam]
+        elif cfg.policy == "probe_global":
+            fam = cfg.decisions.get(f"{s.id}|{self._cond()}")
+            self.log["probe_family"] = fam
+            tool = restorers.restorers_e7.FAMILY_E7.get(fam)
         self.log["global_tool"] = tool
         if tool is not None and tool != "identity":
             cache = global_cache_path(s.id, self.deg, self.sev, tool)
@@ -276,8 +316,8 @@ class Episode:
         self.log["input_size"] = full.size
         self.log["model_input_size"] = model_img.size
 
-        mode = {"prompt_generic": "restore_generic", "prompt_typed": "restore_typed",
-                "placebo": "placebo"}.get(cfg.policy, "zoom")
+        mode = {"prompt_generic": "restore_generic", "prompt_typed": "restore_typed", "placebo": "placebo",
+                **{p: "restore_typed7" for p in TYPED7}}.get(cfg.policy, "zoom")
         system, user_suffix, resp_suffix = prompts.build(mode)
         q = prompts.QUESTION_TMPL.format(question=s.question, options=prompts.format_options(s.options)) + user_suffix
         messages = [{"role": "system", "content": system},
@@ -307,11 +347,15 @@ class Episode:
                     imgs = await self._tool(name, args, rec)
                     content = [{"type": "text", "text": "<tool_response>"}] + [self._save(im) for im in imgs] + \
                               [{"type": "text", "text": resp_suffix}, {"type": "text", "text": "</tool_response>"}]
+                except Deferred:
+                    raise
                 except Exception as e:  # malformed call -> error message, like the training env
                     rec["error"] = str(e)
                     content = f"Error: {e}"
                 self.log["tool_calls"].append(rec)
                 messages += [{"role": "assistant", "content": text}, {"role": "user", "content": content}]
+        except Deferred:
+            status = "deferred"
         except Exception as e:
             status = f"error: {type(e).__name__}: {str(e)[:300]}"
         ans = re.findall(r"<answer>(.*?)</answer>", text, re.S)
