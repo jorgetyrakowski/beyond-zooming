@@ -4,7 +4,8 @@
 # Separates "zoomed into the wrong place" from "cannot read the right place".
 source "$(dirname "${BASH_SOURCE[0]}")/../scripts/experiment.sh"
 B=results/e1/mmerw_ocr__clean__none__deepeyes.jsonl
-for d in "lowres 2" "motion_blur 2" "gauss_blur 2"; do
+# lowres 3 added later (B2 follow-up): does x8 lose more to localization or to unreadable text?
+for d in "lowres 2" "motion_blur 2" "gauss_blur 2" "lowres 3"; do
   set -- $d
   for p in none clean_crop; do
     run --bench mmerw_ocr --degradation $1 --severity $2 --policy $p --box_from $B --tag o4 --concurrency 6

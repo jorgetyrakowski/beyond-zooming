@@ -44,6 +44,10 @@ USER_PROMPT_RESTORE = "\nThink first, call **image_zoom_in_tool** or **image_res
 
 QUESTION_TMPL = "Question: {question}\nOptions: {options}\n"
 
+# Plain single-turn answer (--agent plain): no system prompt, no tools, no zoom. For base models such as
+# Qwen2.5-VL-7B-Instruct; the DeepEyes prompts above are not used on this path.
+PLAIN_SUFFIX = "Answer with the option's letter from the given choices directly."
+
 ABC = "ABCDEFGHIJK"
 
 
@@ -99,4 +103,33 @@ YN_QUESTIONS = {
     "snow": "Are there snowflakes over this image?",
     "underwater": "Does this image have an underwater color cast, a blue-green tint with red colors lost?",
     "degraded": "Is the visual quality of this image degraded?",
+}
+
+# Stage-1 decision for Experiment B (self_global): should the whole image be deblurred before the
+# unchanged DeepEyes episode? Separate single-turn query, so the DeepEyes prompt above stays untouched.
+DECIDE_YN_OPTIONS = ["Yes, it is blurry and should be deblurred first", "No, it is sharp enough to read"]
+DECIDE_YN_LABELS = ["restore", "keep"]
+DECIDE_YN_QUESTION = ("Is this image too blurry to read its text reliably? "
+                      "Answer with the option's letter from the given choices directly.")
+# question-aware variant: the question the model will have to answer, without its answer options
+DECIDE_QYN_TMPL = ("You will be asked: {question} Would deblurring the image first help you answer it? "
+                   "Answer with the option's letter from the given choices directly.")
+
+# Experiment B2: the same two-stage decision, worded for low resolution (restorer = super-resolution)
+DECIDE_LR_OPTIONS = ["Yes, it is low-resolution and should be upscaled first", "No, its resolution is high enough to read"]
+DECIDE_LR_QUESTION = ("Is this image too low in resolution to read its text reliably? "
+                      "Answer with the option's letter from the given choices directly.")
+DECIDE_QLR_TMPL = ("You will be asked: {question} Would upscaling the image to a higher resolution first help you "
+                   "answer it? Answer with the option's letter from the given choices directly.")
+
+# E6R: four per-type yes/no questions (the E6 wording) and one generic question listing the four types.
+# p(yes) is read from the first token's logprobs; any4 = max over the four types, gen = the generic one.
+E6R_YN_SUFFIX = " Answer yes or no."
+E6R_YN_QUESTIONS = {
+    "lowlight": "Is this image too dark or underexposed?",
+    "blur": "Is this image blurry or out of focus?",
+    "haze": "Is this image covered by haze or fog, a grey low-contrast veil?",
+    "rain": "Are there rain streaks over this image?",
+    "generic": ("Is this image affected by any of these degradations: low light (too dark), blur (out of focus), "
+                "haze or fog, or rain streaks?"),
 }

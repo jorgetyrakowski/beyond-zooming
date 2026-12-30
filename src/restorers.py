@@ -382,6 +382,11 @@ def fit_to(img, size, tool):
     return img.resize(size, Image.NEAREST if tool == "nearest" else Image.LANCZOS)
 
 
+# Restorers that run in their own environment (scripts/foundir_restore.py fills the global cache);
+# episodes only read their outputs and never call them in-process.
+CACHE_ONLY = {"foundir"}
+
+
 def apply(name, img, whole_image=False, kernel=None):
     """whole_image=True raises the SR output cap from CROP_CAP to GLOBAL_CAP (global baseline).
     On CUDA OOM (vLLM shares the GPU): free the cache and retry, then fall back to the CPU."""

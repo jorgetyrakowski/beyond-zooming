@@ -3,6 +3,9 @@ data/vstar_bench/
 data/hrbench/
 data/mmerw/
 data/cache/
+# E6 degraded images from the shared Drive zips (scripts/e6r_data.sh downloads, extracts, deletes)
+data/e6_zips/
+data/e6_degraded/
 weights/
 # upstream code is cloned, not versioned (scripts/setup_third_party.sh)
 third_party/
@@ -41,3 +44,4 @@ results/figures/e6_gallery_*.png
 # E7 pipeline state: B2 restoration queue (local paths) and the OCR-700 decisions marker
 results/*/defer_queue.jsonl
 results/*/*.full
+data/e6_teammate_degrade.py
