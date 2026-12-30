@@ -36,8 +36,6 @@ MAI final project, team 11. Progress page for the team.
 
 ## The pipeline and what we vary
 
-![Pipeline](results/figures/pipeline.png)
-
 - **Crop restoration** is the proposal: each zoom crop is restored before it goes back to the model.
 - **Whole-image restoration** ("restore-then-zoom") is the comparison: restore once, then let DeepEyes zoom as usual.
 - **Two oracles** give the ceilings:
@@ -45,8 +43,6 @@ MAI final project, team 11. Progress page for the team.
   - the *right place* forces the first zoom to the box the model picks on the clean image. MME-RealWorld has no ground-truth boxes.
 
 ## What the zoom crop looks like
-![Synthetic text illustration](results/figures/text_illustration.png)
-
 This is a made-up sign, not a benchmark image (dataset licences do not allow redistributing those). The whole image is degraded exactly as in the runs, then cropped where the zoom would land. Even on this example:
 - Restormer makes motion-blurred text readable again.
 - SwinIR sharpens low-resolution text but invents some digits ("33б", "7:00").
@@ -67,8 +63,6 @@ Script: `explore/make_text_illustration.py`.
 | clean image | 88.7 | 88.7 | 88.7 |
 
 Gains are against "no restoration" on the same 1000 questions (exact McNemar test). n.s. = not significant. vLLM itself flips about 2% of answers, so differences under 2 points need a test.
-
-![OCR summary](results/figures/o_ocr_summary.png)
 
 **What the table says:**
 - **Crop restoration with a real restorer works only on motion blur.** There, Restormer reaches about 80% of the perfect-crop ceiling. It is the only significant crop-restoration gain in the whole project.
@@ -115,8 +109,6 @@ To test both, the R runs add:
 | native low resolution ×2 (for reference) | 881 | 80.2 | 77.6 |
 | low resolution ×2 + bicubic to the original size | ~3530 | | **81.9 (+4.3, p<1e-3)** |
 
-![R: token budget and camera-like low resolution](results/figures/r_lowres_tokens.png)
-
 - **The gain is not just the token count.**
   - With the same tokens as bicubic, pixel replication gives only half the gain.
   - Bicubic ×2, with 4× fewer tokens, gives almost all of it.
@@ -162,8 +154,6 @@ Policies are scored on every OCR question as clean, low resolution and motion bl
 | always deblur (Restormer) | 80.6 | 5.8 | **86.3** | 6.3 |
 | oracle (bicubic for low res, deblur for blur) | 80.9 | 2.9 | 86.7 | 2.9 |
 
-![Who decides, two severities](results/figures/b3_severity.png)
-
 | id | question | result |
 |---|---|---|
 | B1 | Can the model decide to deblur (motion blur 2)? | yes: restores 92.3% of blurred and 1.2% of clean images; 82.7 vs oracle 83.4 (p=0.11). Always deblur is as accurate (82.9): Restormer barely hurts clean images (−0.9), so deciding saves GPU time, not accuracy. |
@@ -205,12 +195,6 @@ The same picture holds on objects (V*, 191 questions, ground-truth boxes) and on
 
 <details><summary>Figures for the extension</summary>
 
-![E1 V*](results/figures/e1_severity_vstar.png)
-![E2](results/figures/e2_crop_vs_global.png)
-![E5c](results/figures/e5c_policies.png)
-![E1 OCR](results/figures/e1_severity_mmerw_ocr.png)
-![E1 HR4K](results/figures/e1_severity_hr4k.png)
-![E2 OCR](results/figures/e2_ocr_lowres.png)
 </details>
 
 ## Work elsewhere in the team
@@ -238,10 +222,8 @@ Our reading of the results so far, to discuss with the team:
 ## Repository guide
 Reading order:
 1. this README;
-2. [`results/REPORT.md`](results/REPORT.md), the short report with every table (as PDF: [`results/report.pdf`](results/report.pdf), [中文](results/report_zh.pdf));
-3. [`results/JOURNAL.md`](results/JOURNAL.md), every experiment with its script, result files and verdict;
-4. [`results/summary.md`](results/summary.md), every E condition with its 95% CI;
-5. [`results/b2/report.pdf`](results/b2/report.pdf) ([中文](results/b2/report_zh.pdf)), the Experiment B report (B1–B3, both severities, plus the base-model baseline Q1).
+2. [`results/JOURNAL.md`](results/JOURNAL.md), every experiment with its script, result files and verdict;
+3. [`results/summary.md`](results/summary.md), every E condition with its 95% CI;
 
 **Text experiments (main focus, MME-RealWorld OCR, n=1000):**
 

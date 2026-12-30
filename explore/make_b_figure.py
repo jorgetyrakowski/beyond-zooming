@@ -89,6 +89,7 @@ def main():
     ax.tick_params(axis="y", length=0)
     fig.tight_layout()
     out = os.path.join(ROOT, "results", "figures", "b3_severity.png")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, dpi=130)
     print("wrote", os.path.relpath(out, ROOT))
 

@@ -223,6 +223,7 @@ def figure(det, harm, model):
     axes[0].legend(fontsize=7, loc="lower right")
     plt.tight_layout()
     p = os.path.join(ROOT, "results", "figures", f"e6_harm_vs_detect_{model}.png")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
     plt.savefig(p, dpi=130)
     print("wrote", p)
 
