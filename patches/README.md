@@ -3,7 +3,8 @@
 Fixes to other people's code are stored here as `.patch` files (`git diff > patches/<name>.patch`
 inside the upstream checkout), so that the group can apply them with `scripts/setup_third_party.sh`.
 
-**Current state: no patches.** We do not modify `third_party/DeepEyes` (commit `11d20c6`); its
+**Current state: no patches here.** The evaluation does not modify `third_party/DeepEyes` (commit `11d20c6`). Only
+the RL training does, with `rl/patches/deepeyes.patch` (applied by `rl/scripts/setup.sh`). The upstream
 evaluation loop was re-implemented in `src/agent.py`. The upstream issues we work around there are:
 
 | upstream file | issue | our handling |

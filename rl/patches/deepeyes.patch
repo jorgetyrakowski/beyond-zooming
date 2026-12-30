@@ -1,0 +1,225 @@
+diff --git a/verl/utils/dataset/rl_dataset.py b/verl/utils/dataset/rl_dataset.py
+index e1f0577..2f93f04 100644
+--- a/verl/utils/dataset/rl_dataset.py
++++ b/verl/utils/dataset/rl_dataset.py
+@@ -186,6 +186,8 @@ class RLHFDataset(Dataset):
+                 model_inputs.pop("second_per_grid_ts")
+ 
+             # There's a trap here, multi_modal_inputs has to be a dict, not BatchFeature
++            if row_dict.get("restore_path"):  # beyond-zooming pilot: restored image for image_restore_tool
++                origin_multi_modal_data["restore_path"] = row_dict["restore_path"]
+             row_dict['origin_multi_modal_data'] = origin_multi_modal_data
+             row_dict["multi_modal_data"] = multi_modal_data
+             row_dict["multi_modal_inputs"] = dict(model_inputs)
+diff --git a/verl/utils/reward_score/__init__.py b/verl/utils/reward_score/__init__.py
+index 64e6bd2..ff59876 100644
+--- a/verl/utils/reward_score/__init__.py
++++ b/verl/utils/reward_score/__init__.py
+@@ -65,6 +65,10 @@ def _default_compute_score(data_source, solution_str, ground_truth, extra_info=N
+         from . import vl_agent
+         res = vl_agent.compute_score(solution_str, ground_truth, extra_info)
+ 
++    elif data_source in ['bz_mmerw_ocr']:
++        from . import bz_ocr
++        res = bz_ocr.compute_score(solution_str, ground_truth, extra_info)
++
+     elif data_source in ['geoguessr']:
+         from . import vl_agent
+         res = vl_agent.compute_common_reasoning(solution_str, ground_truth, extra_info)
+diff --git a/verl/utils/reward_score/bz_ocr.py b/verl/utils/reward_score/bz_ocr.py
+new file mode 100644
+index 0000000..4f6f4b2
+--- /dev/null
++++ b/verl/utils/reward_score/bz_ocr.py
+@@ -0,0 +1,57 @@
++"""Rule-based reward for the beyond-zooming RL pilot (multiple-choice OCR, no LLM judge).
++
++score = 0.8 * correct - 0.2 * format_error + 1.2 * (correct and zoomed)
++  * same form and weights as DeepEyes vl_agent.compute_score, but the tool term counts image_zoom_in_tool calls only:
++    calling image_restore_tool earns nothing by itself (DeepEyes counts any image in the response as tool use, which
++    would pay the restore call directly);
++  * correctness uses the evaluation's own parser (beyond-zooming/src/scoring.py:extract_choice) on the
++    final assistant turn's <answer>.
++If BZ_REWARD_LOG is set, one JSON line per scored trajectory is appended there (for restore-rate curves).
++"""
++import importlib.util
++import json
++import os
++import re
++import time
++
++# the beyond-zooming repo (src/scoring.py); default: this checkout is its third_party/DeepEyes
++_REPRO = os.environ.get("BZ_UPSTREAM") or os.path.join(
++    os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "..")
++_spec = importlib.util.spec_from_file_location("bz_scoring", os.path.join(_REPRO, "src", "scoring.py"))
++_scoring = importlib.util.module_from_spec(_spec)
++_spec.loader.exec_module(_scoring)
++
++_OBS = re.compile(r"<\|im_start\|>user\n.*?<\|im_start\|>assistant\n", re.S)
++
++
++def compute_score(predict_str, ground_truth, extra_info=None):
++    turns = _OBS.split(predict_str)          # assistant turns only (tool observations removed)
++    final = turns[-1]
++    fmt_err = any(t.count("<think>") != t.count("</think>") for t in turns)
++    ans = re.findall(r"<answer>(.*?)</answer>", final, re.S)
++    if len(ans) != 1:
++        fmt_err = True
++    answer = ans[-1].strip() if ans else ""
++    names = []
++    for t in turns:
++        for c in re.findall(r"<tool_call>(.*?)</tool_call>", t, re.S):
++            try:
++                names.append(json.loads(c.strip()).get("name", "?"))
++            except Exception:
++                names.append("invalid")
++    zoom = names.count("image_zoom_in_tool")
++    restore = names.count("image_restore_tool")
++    options = json.loads(extra_info["options"])
++    correct = bool(answer) and len(answer) < 1000 and _scoring.extract_choice(answer, options) == ground_truth
++    if len(answer) >= 1000:
++        fmt_err = True
++    score = 0.8 * correct - 0.2 * fmt_err + 1.2 * (correct and zoom > 0)
++    out = {"score": float(score), "acc": float(correct), "format_error": float(fmt_err), "zoom_calls": float(zoom),
++           "restore_calls": float(restore), "restored": float(restore > 0), "turns": float(len(turns))}
++    log = os.environ.get("BZ_REWARD_LOG")
++    if log:
++        with open(log, "a") as f:
++            f.write(json.dumps({"t": time.time(), "id": extra_info.get("id"), "split": extra_info.get("split"),
++                                "degradation": extra_info.get("degradation"), "answer": answer[:200],
++                                "gt": ground_truth, "tools": names, **out}) + "\n")
++    return out
+diff --git a/verl/workers/agent/__init__.py b/verl/workers/agent/__init__.py
+index 8184306..4b00e59 100644
+--- a/verl/workers/agent/__init__.py
++++ b/verl/workers/agent/__init__.py
+@@ -8,6 +8,7 @@ from .envs.mm_process_engine.visual_toolbox_v2 import VisualToolBoxV2
+ from .envs.mm_process_engine.visual_toolbox_v3 import VisualToolBoxV3
+ from .envs.mm_process_engine.visual_toolbox_v4 import VisualToolBoxV4
+ from .envs.mm_process_engine.visual_toolbox_v5 import VisualToolBoxV5
++from .envs.mm_process_engine.bz_toolbox import BZZoomToolbox, BZRestoreToolbox
+ from .envs.visual_agent.vl_agent_v2 import VLAgentEnvV2
+ from .envs.visual_agent.vl_agent_v3 import VLAgentEnvV3
+ 
+diff --git a/verl/workers/agent/envs/mm_process_engine/bz_toolbox.py b/verl/workers/agent/envs/mm_process_engine/bz_toolbox.py
+new file mode 100644
+index 0000000..1a88a63
+--- /dev/null
++++ b/verl/workers/agent/envs/mm_process_engine/bz_toolbox.py
+@@ -0,0 +1,116 @@
++"""Tool envs for the beyond-zooming RL pilot.
++
++Same behaviour as the evaluation loop of the main repo (beyond-zooming/src/agent.py), so that training
++and evaluation agree:
++  * the model sees the input image resized by the Qwen2.5-VL processor (smart_resize, max 16384*28*28 pixels);
++    bbox coordinates are in that space and are mapped back to the full-resolution image before cropping
++    (visual_toolbox_v2 crops the full-resolution image with the model's coordinates directly);
++  * a box under 28 px is enlarged around its centre and shifted inside the image (parse_bbox);
++  * tool calls are parsed with json.loads; a malformed call gets an "Error: ..." observation;
++  * generation stops at "</tool_call>" (rollout.agent.custom_stop, like the eval's stop string), so the model never
++    emits <|im_end|> after a call: the observation starts with "<|im_end|>\n", which is how the chat template closes
++    the assistant turn in the eval. (Without the stop string DeepEyes-7B at temperature 0 continues after
++    "</tool_call>" with "<|im_start|>" and degenerate text in 80/80 probes with the zoom prompt.)
++
++bz_zoom_toolbox     image_zoom_in_tool only (DeepEyes as released; variant C1)
++bz_restore_toolbox  + image_restore_tool (no arguments): the whole image is replaced by its precomputed restored
++                    version (origin_multi_modal_data["restore_path"]); the observation is the restored full image and
++                    later zoom-ins crop the restored image (variant A)
++"""
++import json
++import math
++import re
++
++from PIL import Image
++from qwen_vl_utils import smart_resize
++
++from verl.workers.agent.tool_envs import ToolBase
++
++USER_PROMPT_V2 = "\nThink first, call **image_zoom_in_tool** if needed, then answer. Format strictly as:  <think>...</think>  <tool_call>...</tool_call> (if tools needed)  <answer>...</answer> "
++USER_PROMPT_RESTORE = "\nThink first, call **image_zoom_in_tool** or **image_restore_tool** if needed, then answer. Format strictly as:  <think>...</think>  <tool_call>...</tool_call> (if tools needed)  <answer>...</answer> "
++
++
++def parse_bbox(args, W, H, sx, sy):
++    """Copy of beyond-zooming/src/agent.py:parse_bbox (model coords -> full-res coords)."""
++    b = args.get("bbox_2d", args.get("bbox"))
++    if b is None or len(b) != 4:
++        raise ValueError("bbox_2d must have 4 numbers")
++    l, t, r, btm = [float(v) for v in b]
++    l, r = l * sx, r * sx
++    t, btm = t * sy, btm * sy
++    l, t, r, btm = max(0, l), max(0, t), min(W, r), min(H, btm)
++    if not (l < r and t < btm):
++        raise ValueError(f"invalid bbox {b}")
++    w, h = r - l, btm - t
++    min_side = 28
++    if min(w, h) < min_side:
++        cx, cy = (l + r) / 2, (t + btm) / 2
++        ratio = min_side / min(w, h)
++        nw, nh = min(W, 2 * math.ceil(w * ratio / 2)), min(H, 2 * math.ceil(h * ratio / 2))
++        l = min(max(0, math.floor(cx - nw / 2)), W - nw)
++        t = min(max(0, math.floor(cy - nh / 2)), H - nh)
++        r, btm = l + nw, t + nh
++    return int(round(l)), int(round(t)), int(round(r)), int(round(btm))
++
++
++class _BZToolbox(ToolBase):
++    name = "_bz_base"
++    user_prompt = USER_PROMPT_V2
++    allow_restore = False
++
++    def __init__(self, _name, _desc, _params, **kwargs):
++        super().__init__(name=self.name)
++        self.full = None
++
++    def reset(self, raw_prompt, multi_modal_data, origin_multi_modal_data, **kwargs):
++        self.full = origin_multi_modal_data["image"][0].convert("RGB")
++        self.restore_path = origin_multi_modal_data.get("restore_path") or None
++        self.W, self.H = self.full.size
++        mh, mw = smart_resize(self.H, self.W)
++        self.sx, self.sy = self.W / mw, self.H / mh
++        self.restored = False
++
++    def _obs(self, img):
++        return {"prompt": "<|im_end|>\n<|im_start|>user\n<tool_response><image>" + self.user_prompt + "</tool_response><|im_end|>\n<|im_start|>assistant\n",
++                "multi_modal_data": {"image": [img]}}
++
++    @staticmethod
++    def _error(msg):
++        return "<|im_end|>\n<|im_start|>user\nError: " + msg + "<|im_end|>\n<|im_start|>assistant\n"
++
++    def execute(self, action_string, **kwargs):
++        if re.findall(r"<answer>(.*?)</answer>", action_string, re.S):
++            return "", 0.0, True, {}
++        calls = re.findall(r"<tool_call>(.*?)</tool_call>", action_string, re.S)
++        if not calls:
++            return "", 0.0, True, {}
++        try:
++            call = json.loads(calls[-1].strip())
++            name, args = call["name"], call.get("arguments", {}) or {}
++            if name == "image_zoom_in_tool":
++                box = parse_bbox(args, self.W, self.H, self.sx, self.sy)
++                return self._obs(self.full.crop(box)), 0.0, False, {"status": "success", "tool_used": name}
++            if name == "image_restore_tool" and self.allow_restore:
++                if self.restore_path is None:
++                    raise ValueError("no restored image for this sample")
++                if not self.restored:
++                    img = Image.open(self.restore_path).convert("RGB")
++                    if img.size != self.full.size:   # restored images are written at the input size; guard anyway
++                        img = img.resize(self.full.size, Image.LANCZOS)
++                    self.full, self.restored = img, True
++                return self._obs(self.full), 0.0, False, {"status": "success", "tool_used": name}
++            raise ValueError(f"Unknown tool name: {name}")
++        except Exception as e:
++            return self._error(str(e)), 0.0, False, {"status": "failed", "error": str(e)}
++
++
++class BZZoomToolbox(_BZToolbox):
++    name = "bz_zoom_toolbox"
++    user_prompt = USER_PROMPT_V2
++    allow_restore = False
++
++
++class BZRestoreToolbox(_BZToolbox):
++    name = "bz_restore_toolbox"
++    user_prompt = USER_PROMPT_RESTORE
++    allow_restore = True

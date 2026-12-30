@@ -1,0 +1,7 @@
+# environments, data, checkpoints and run outputs stay outside version control
+envs/
+data/
+ckpt/
+logs/
+__pycache__/
+*.pyc

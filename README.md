@@ -5,7 +5,8 @@ Code and result records for our MLLM course final project (team 11). The report 
 [DeepEyes](https://github.com/Visual-Agent/DeepEyes) (Qwen2.5-VL-7B trained with RL to call a zoom tool) gathers
 visual evidence by zooming, but zooming into a degraded image only enlarges the damage. We study where, when and with
 which restorer to restore the image, and whether the model can learn to do it by itself. The experiments in this
-repository run DeepEyes-7B zero-shot with greedy decoding, served by vLLM, on one 24 GB GPU.
+repository run DeepEyes-7B zero-shot with greedy decoding, served by vLLM, on one 24 GB GPU. Only the RL training in
+`rl/` changes the model, and it needs three larger GPUs.
 
 ## Repository layout
 ```
@@ -27,6 +28,7 @@ results/          <tag>/<bench>__<degradation><severity>__<policy>__<model>.json
                   per-experiment summaries, and JOURNAL.md (lab notebook: commands, tables and verdict per experiment)
 data/             rule thresholds (rules_*.json); the benchmarks are downloaded here and not versioned
 patches/          fixes to third-party code as .patch files
+rl/               GRPO training of DeepEyes with a whole-image restore tool, with its own README and environment
 tests/            unit tests (no GPU or server needed)
 ```
 
@@ -80,12 +82,11 @@ results in `results/<folder>/`, and every experiment has a section in `results/J
 | Low resolution; overexposure and haze (appendix) | R, D | `r_lowres_tokens.sh`, `r3_camera_like_followup.sh`, `r_analyze.py`, `d_new_degradations.sh` | `r1`–`r3`, `d1`, `d2` |
 | Base model without zooming | Q1 | `q1_base_model.sh`, `q1_analyze.py` | `q1` |
 | Real MME-RealWorld images (limitations) | E8 | separate package (see below) | `e8` |
-| Can the model learn to use a restoration tool? (RL) | GRPO training | separate package (see below) | separate package |
+| Can the model learn to use a restoration tool? (RL) | GRPO training | [`rl/`](rl/README.md) | not included |
 | How does a stronger model work? (GPT-6.3) | case study | separate package (see below) | separate package |
 
-**Code in a separate package.** The RL training (GRPO), the GPT-6.3 case study and the scripts of E8 were developed
-outside this repository and are submitted in a separate package. This repository holds the E8 result records
-(`results/e8/`) only.
+**Code in a separate package.** The GPT-6.3 case study and the scripts of E8 were developed outside this repository and are
+submitted in a separate package. This repository holds the E8 result records (`results/e8/`) only.
 
 The tables can be recomputed from the saved results without a GPU or a server, for example:
 ```bash
@@ -109,6 +110,7 @@ python explore/b3_mixed.py [--sev 1]  # Experiment B
 | `rule_global` | the whole image is classified by the rules and the matched restorer is applied before the episode |
 | `prompt_generic` / `prompt_typed` | a restore tool is offered in the system prompt (typed: the model names the degradation) |
 | `placebo` | the same tool, but it returns the crop unchanged |
+| `prompt_global --restore_impl T` | RL (`rl/`): a restore tool without arguments, whose call replaces the whole image with its T-restored version |
 | `probe` | asks the model which degradation the image has; no episode |
 | `probe_global --decisions F` | E7 design A: the yes/no answers in F select a typed restorer for the whole image |
 | `prompt_typed7` / `prompt_typed7_global` / `placebo7` | E7: the model calls a typed restore tool on its zoom box / on the whole image; placebo control |

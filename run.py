@@ -30,7 +30,7 @@ def cond_name(a):
         pol += f"-{a.tool}"
     if a.policy in ("rule", "rule_global", "hybrid_global") and a.rules_path:
         pol += "-" + os.path.splitext(os.path.basename(a.rules_path))[0]
-    if a.policy == "prompt_generic":
+    if a.policy in ("prompt_generic", "prompt_global"):
         pol += f"-{a.restore_impl}"
     if a.policy == "self_global":
         pol += f"-{a.decide_prompt}-{a.tool}"
@@ -96,7 +96,9 @@ async def main(a):
     async def one(s):
         nonlocal n_done
         async with sem:
-            wd = os.path.join(ROOT, "tmp", a.tag, re.sub(r"[^\w]", "_", cond_name(a) + "_" + s.id))
+            # model name in the path: two models evaluated on the same condition at once must not share image files
+            wd = os.path.join(ROOT, "tmp", a.tag, re.sub(r"[^\w]", "_", cond_name(a) + "_" +
+                                                         os.path.basename(model.rstrip("/")) + "_" + s.id))
             if a.policy == "decide":
                 try:
                     d = await agent.decide_only(client, model, s, a, wd)
@@ -203,7 +205,7 @@ def build_parser():
                    choices=["none", "forced", "oracle", "rule", "clean_crop", "global", "prompt_generic", "prompt_typed",
                             "placebo", "probe", "rule_global", "probe_global", "prompt_typed7",
                             "prompt_typed7_global", "placebo7",
-                            "self_global", "decide", "hybrid_global"])
+                            "self_global", "decide", "hybrid_global", "prompt_global"])
     p.add_argument("--ids", default=None, help="file with one sample id per line: run only these")
     p.add_argument("--decisions", default=None, help="probe_global: json {id|cond: family or null}")
     p.add_argument("--tool", default="identity")

@@ -27,6 +27,9 @@ Policies (cfg.policy):
   prompt_typed7_global  E7 design B2: same tool; the call swaps in the whole restored image (precomputed cache;
                   a miss is queued to cfg.defer_queue and the episode is not recorded)
   placebo7        the typed-7 tool, returning the region unchanged
+  prompt_global   RL pilot: argument-free image_restore_tool that replaces the WHOLE image with its restored version
+                  (cfg.restore_impl, from the global cache); the observation is the restored full image and later
+                  zooms crop it. Same behaviour as the training env (bz_toolbox.py in rl/patches/deepeyes.patch)
   clean_crop      upper bound for crop restoration: every zoom crop is replaced by the same region of the
                   CLEAN image at its original resolution (a perfect restorer)
 
@@ -263,7 +266,28 @@ class Episode:
         self.full = Image.open(cache).convert("RGB")  # later zooms crop the restored image
         return [self.full.crop(box)]
 
+    async def _restore_global(self, rec):
+        """prompt_global: replace the whole image by its restored version (cached like the `global` policy)."""
+        tool = self.cfg.restore_impl
+        rec["applied"] = tool
+        if not self._restored:
+            cache = global_cache_path(self.s.id, self.deg, self.sev, tool)
+            if os.path.exists(cache):
+                img = Image.open(cache).convert("RGB")
+            else:
+                img, dt = await _restore(tool, self.degraded, whole_image=True, kernel=self.kernel)
+                self.log["restore_time"] += dt
+                if img.size != self.clean_size:
+                    img = img.resize(self.clean_size, Image.LANCZOS)
+            if img.size != self.full.size:   # as the training env: keep the coordinates of the input image
+                img = img.resize(self.full.size, Image.LANCZOS)
+            self.full, self._restored = img, True
+        return [self.full]
+
     async def _tool(self, name, args, rec):
+        if name == "image_restore_tool" and self.cfg.policy == "prompt_global":
+            imgs = await self._restore_global(rec)
+            return [crop_for_model(im) for im in imgs]
         crop_box = parse_bbox(args, self.W, self.H, self.sx, self.sy)
         bm = getattr(self.cfg, "box_map", None)
         if bm and name == "image_zoom_in_tool" and not self._zoomed and self.s.id in bm:
@@ -356,6 +380,9 @@ class Episode:
                 os.makedirs(os.path.dirname(cache), exist_ok=True)
                 full.save(cache + ".tmp.png", compress_level=1)
                 os.replace(cache + ".tmp.png", cache)
+        self.clean_size, self._restored = clean.size, False
+        if cfg.policy == "prompt_global" and cfg.restore_impl == "oracle":
+            raise ValueError("prompt_global needs an explicit --restore_impl (the tool the policy was trained with)")
         self.clean = clean if cfg.policy == "clean_crop" or getattr(cfg, "crop_tool", None) == "clean" else None
         del clean
         self.full = full
@@ -368,6 +395,7 @@ class Episode:
         if getattr(cfg, "agent", "deepeyes") == "plain":
             return await self._plain(model_img, t_start)
         mode = {"prompt_generic": "restore_generic", "prompt_typed": "restore_typed", "placebo": "placebo",
+                "prompt_global": "restore_global",
                 **{p: "restore_typed7" for p in TYPED7}}.get(cfg.policy, "zoom")
         system, user_suffix, resp_suffix = prompts.build(mode)
         q = prompts.QUESTION_TMPL.format(question=s.question, options=prompts.format_options(s.options)) + user_suffix

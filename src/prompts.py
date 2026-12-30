@@ -17,6 +17,13 @@ RESTORE_TOOL_TYPED = ('{"type":"function","function":{"name":"image_restore_tool
 RESTORE_TOOL_TYPED7 = ('{"type":"function","function":{"name":"image_restore_tool","description":"Restore a region of the image whose visual quality is too poor to answer the question. It crops the region given by the bounding box and removes the specified type of degradation, returning an enhanced version with recovered details. Use it when a zoomed-in region is still unclear.","parameters":{"type":"object","properties":{' + _BBOX_PARAM + ',"degradation":{"type":"string","enum":["low_light","overexposure","blur","haze","rain","snow","underwater"],"description":"The type of degradation affecting the image: low_light (too dark, underexposed), overexposure (too bright, washed-out highlights), blur (out of focus or motion blur), haze (grey, low-contrast veil of haze or fog), rain (rain streaks over the image), snow (snowflakes over the image), underwater (blue-green color cast, red colors lost)."},"label":{"type":"string","description":"The name or label of the object in the specified bounding box (optional)."}},"required":["bbox_2d","degradation"]}}}')
 
 
+# RL pilot (rl/): whole-image restore tool without arguments; the model only decides *when*.
+# The trained policy saw exactly this text, so do not edit it.
+RESTORE_TOOL_GLOBAL = ('{"type":"function","function":{"name":"image_restore_tool","description":"Deblur the whole '
+                       'image when it is too blurry to answer the question (motion blur or camera shake). It returns '
+                       'a sharpened version of the full image; later zoom-ins are taken from the restored image.",'
+                       '"parameters":{"type":"object","properties":{},"required":[]}}}')
+
 def system_prompt(tools):
     return """You are a helpful assistant.
 
@@ -59,7 +66,8 @@ def format_options(options):
 
 
 def build(mode):
-    """mode: 'zoom' (DeepEyes original), 'restore_generic', 'restore_typed', 'placebo'.
+    """mode: 'zoom' (DeepEyes original), 'restore_generic', 'restore_typed', 'restore_typed7', 'placebo',
+    'restore_global'.
     Returns (system, user_suffix, tool_response_suffix)."""
     if mode == "zoom":
         return system_prompt([ZOOM_TOOL]), USER_PROMPT_V2, USER_PROMPT_V2
@@ -69,6 +77,8 @@ def build(mode):
         return system_prompt([ZOOM_TOOL, RESTORE_TOOL_TYPED]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
     if mode == "restore_typed7":
         return system_prompt([ZOOM_TOOL, RESTORE_TOOL_TYPED7]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
+    if mode == "restore_global":
+        return system_prompt([ZOOM_TOOL, RESTORE_TOOL_GLOBAL]), USER_PROMPT_RESTORE, USER_PROMPT_RESTORE
     raise ValueError(mode)
 
 
