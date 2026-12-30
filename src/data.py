@@ -93,14 +93,27 @@ def load_mmerw_ocr(n=1000, seed=0, keep_order=False):
         lst = sorted(by[k], key=lambda x: str(x["Question_id"]))
         rng.shuffle(lst)
         picked += lst[:per]
-    out = []
-    for it in picked:
-        sid = f"mmerw/{it['Question_id']}"
-        choices = [re.sub(r"^\([A-E]\)\s*", "", c).strip() for c in it["Answer choices"]]
-        opts, ans = _shuffle(sid, choices, ABC.index(it["Ground truth"].strip()[0]), keep_order)
-        out.append(Sample(sid, os.path.join(d, it["Image"]), it["Text"], opts, ans,
-                          it.get("Category", ""), {"task": it.get("Task"), "subtask": it.get("Subtask")}))
-    return out
+    return [_mmerw_sample(it, d, keep_order) for it in picked]
+
+
+def _mmerw_sample(it, d, keep_order):
+    sid = f"mmerw/{it['Question_id']}"
+    choices = [re.sub(r"^\([A-F]\)\s*", "", c).strip() for c in it["Answer choices"]]
+    opts, ans = _shuffle(sid, choices, ABC.index(it["Ground truth"].strip()[0]), keep_order)
+    return Sample(sid, os.path.join(d, it["Image"]), it["Text"], opts, ans,
+                  it.get("Category", ""), {"task": it.get("Task"), "subtask": it.get("Subtask")})
+
+
+def load_mmerw_all(keep_order=False):
+    """Every MME-RealWorld question whose image is on disk (E8 scans for real degradations).
+    One Question_id appears twice in the release: both copies are dropped."""
+    d = os.path.join(ROOT, "mmerw")
+    items = json.load(open(os.path.join(d, "MME_RealWorld.json")))
+    n = {}
+    for it in items:
+        n[it["Question_id"]] = n.get(it["Question_id"], 0) + 1
+    return [_mmerw_sample(it, d, keep_order) for it in items
+            if n[it["Question_id"]] == 1 and os.path.exists(os.path.join(d, it["Image"]))]
 
 
 def load(bench, keep_order=False, n=None):
@@ -110,6 +123,8 @@ def load(bench, keep_order=False, n=None):
         s = load_hrbench("hr_bench_4k" if bench == "hr4k" else "hr_bench_8k", keep_order)
     elif bench == "mmerw_ocr":
         s = load_mmerw_ocr(keep_order=keep_order)
+    elif bench == "mmerw_all":
+        s = load_mmerw_all(keep_order=keep_order)
     else:
         raise ValueError(bench)
     return s[:n] if n else s

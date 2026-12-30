@@ -81,19 +81,20 @@ results in `results/<folder>/`, and every experiment has a section in `results/J
 | Which restorer: one per type or all-in-one? | E7 (typed), E6R (FoundIR) | `e7_run.sh`, `e7_analyze.py`, `e7_figures.py`, `e6r.sh`, `e6r_analyze.py` (and `scripts/foundir_restore.py`) | `e7`, `e6r` |
 | Low resolution; overexposure and haze (appendix) | R, D | `r_lowres_tokens.sh`, `r3_camera_like_followup.sh`, `r_analyze.py`, `d_new_degradations.sh` | `r1`–`r3`, `d1`, `d2` |
 | Base model without zooming | Q1 | `q1_base_model.sh`, `q1_analyze.py` | `q1` |
-| Real MME-RealWorld images (limitations) | E8 | separate package (see below) | `e8` |
+| Real MME-RealWorld images (limitations) | E8 | `e8_scan.sh`, `e8_scan.py`, `e8_count.py`, `e8_gallery.py`, `e8_infer.sh` | `e8` |
 | Can the model learn to use a restoration tool? (RL) | GRPO training | [`rl/`](rl/README.md) | not included |
 | How does a stronger model work? (GPT-6.3) | case study | separate package (see below) | separate package |
 
-**Code in a separate package.** The GPT-6.3 case study and the scripts of E8 were developed outside this repository and are
-submitted in a separate package. This repository holds the E8 result records (`results/e8/`) only.
+**Code in a separate package.** The GPT-6.3 case study was developed outside this repository and is submitted in a separate
+package.
 
 The tables can be recomputed from the saved results without a GPU or a server, for example:
 ```bash
-python analyze.py                     # E0-E5: accuracy, 95% CI, zooms per question
+python analyze.py results/e1          # any E0-E5 folder: accuracy, 95% CI, zooms per question
 python explore/o_analyze.py           # OCR phase, with McNemar tests
 python explore/e6_analyze.py          # E6 recognition and harm
 python explore/e7_analyze.py          # E7 typed restorers and triggers
+python explore/e8_count.py            # E8: real images flagged per type (needs data/mmerw/MME_RealWorld.json)
 python explore/e6r_analyze.py         # E6R: FoundIR with the 5-question decision (= results/e6r/summary.md)
 python explore/b3_mixed.py [--sev 1]  # Experiment B
 ```

@@ -37,6 +37,8 @@ data/trackb/
 data/e6_degraded/
 data/e6_hard/
 data/e6_hard.zip
+# E8: links to flagged benchmark images (regenerate with explore/e8_gallery.py)
+data/e8_flagged/
 # LaTeX intermediate files of the reports
 reports/**/build/
 # E6 galleries show benchmark images (dataset licences: regenerate with explore/e6_gallery.py)
